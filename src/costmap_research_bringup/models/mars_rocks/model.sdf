@@ -1,0 +1,137 @@
+<?xml version="1.0"?>
+<sdf version="1.9">
+  <model name="mars_rocks">
+    <static>true</static>
+    <link name="rock_field_link">
+      <collision name="rock_01_collision">
+        <pose>1.8 -1.6 0.36 0.08 -0.12 0.4</pose>
+        <geometry><mesh><uri>model://mars_rocks/meshes/mars_rock.obj</uri><scale>0.42 0.38 0.38</scale></mesh></geometry>
+      </collision>
+      <visual name="rock_01_visual">
+        <pose>1.8 -1.6 0.36 0.08 -0.12 0.4</pose>
+        <geometry><mesh><uri>model://mars_rocks/meshes/mars_rock.obj</uri><scale>0.42 0.38 0.38</scale></mesh></geometry>
+        <material><ambient>0.30 0.12 0.07 1</ambient><diffuse>0.46 0.20 0.11 1</diffuse></material>
+      </visual>
+
+      <collision name="rock_02_collision">
+        <pose>3.6 -0.8 0.43 -0.04 0.10 1.2</pose>
+        <geometry><mesh><uri>model://mars_rocks/meshes/mars_rock.obj</uri><scale>0.64 0.52 0.60</scale></mesh></geometry>
+      </collision>
+      <visual name="rock_02_visual">
+        <pose>3.6 -0.8 0.43 -0.04 0.10 1.2</pose>
+        <geometry><mesh><uri>model://mars_rocks/meshes/mars_rock.obj</uri><scale>0.64 0.52 0.60</scale></mesh></geometry>
+        <material><ambient>0.26 0.10 0.06 1</ambient><diffuse>0.42 0.17 0.09 1</diffuse></material>
+      </visual>
+
+      <collision name="rock_03_collision">
+        <pose>4.5 1.8 0.33 0.12 -0.05 2.0</pose>
+        <geometry><mesh><uri>model://mars_rocks/meshes/mars_rock.obj</uri><scale>0.38 0.34 0.35</scale></mesh></geometry>
+      </collision>
+      <visual name="rock_03_visual">
+        <pose>4.5 1.8 0.33 0.12 -0.05 2.0</pose>
+        <geometry><mesh><uri>model://mars_rocks/meshes/mars_rock.obj</uri><scale>0.38 0.34 0.35</scale></mesh></geometry>
+        <material><ambient>0.33 0.14 0.08 1</ambient><diffuse>0.50 0.22 0.12 1</diffuse></material>
+      </visual>
+
+      <collision name="rock_04_collision">
+        <pose>2.7 3.8 0.73 -0.06 0.14 0.8</pose>
+        <geometry><mesh><uri>model://mars_rocks/meshes/mars_rock.obj</uri><scale>0.78 0.72 0.62</scale></mesh></geometry>
+      </collision>
+      <visual name="rock_04_visual">
+        <pose>2.7 3.8 0.73 -0.06 0.14 0.8</pose>
+        <geometry><mesh><uri>model://mars_rocks/meshes/mars_rock.obj</uri><scale>0.78 0.72 0.62</scale></mesh></geometry>
+        <material><ambient>0.24 0.09 0.05 1</ambient><diffuse>0.39 0.15 0.08 1</diffuse></material>
+      </visual>
+
+      <collision name="rock_05_collision">
+        <pose>-2.5 1.6 0.13 0.06 0.08 -0.9</pose>
+        <geometry><mesh><uri>model://mars_rocks/meshes/mars_rock.obj</uri><scale>0.35 0.30 0.32</scale></mesh></geometry>
+      </collision>
+      <visual name="rock_05_visual">
+        <pose>-2.5 1.6 0.13 0.06 0.08 -0.9</pose>
+        <geometry><mesh><uri>model://mars_rocks/meshes/mars_rock.obj</uri><scale>0.35 0.30 0.32</scale></mesh></geometry>
+        <material><ambient>0.34 0.15 0.08 1</ambient><diffuse>0.51 0.23 0.12 1</diffuse></material>
+      </visual>
+
+      <collision name="rock_06_collision">
+        <pose>-4.5 1.2 0.23 -0.08 0.05 0.3</pose>
+        <geometry><mesh><uri>model://mars_rocks/meshes/mars_rock.obj</uri><scale>0.52 0.46 0.50</scale></mesh></geometry>
+      </collision>
+      <visual name="rock_06_visual">
+        <pose>-4.5 1.2 0.23 -0.08 0.05 0.3</pose>
+        <geometry><mesh><uri>model://mars_rocks/meshes/mars_rock.obj</uri><scale>0.52 0.46 0.50</scale></mesh></geometry>
+        <material><ambient>0.27 0.10 0.06 1</ambient><diffuse>0.43 0.18 0.09 1</diffuse></material>
+      </visual>
+
+      <collision name="rock_07_collision">
+        <pose>-3.5 -4.0 0.47 0.10 -0.05 1.7</pose>
+        <geometry><mesh><uri>model://mars_rocks/meshes/mars_rock.obj</uri><scale>0.62 0.58 0.58</scale></mesh></geometry>
+      </collision>
+      <visual name="rock_07_visual">
+        <pose>-3.5 -4.0 0.47 0.10 -0.05 1.7</pose>
+        <geometry><mesh><uri>model://mars_rocks/meshes/mars_rock.obj</uri><scale>0.62 0.58 0.58</scale></mesh></geometry>
+        <material><ambient>0.31 0.12 0.07 1</ambient><diffuse>0.48 0.20 0.11 1</diffuse></material>
+      </visual>
+
+      <collision name="rock_08_collision">
+        <pose>1.0 -4.0 0.27 -0.05 0.10 -1.5</pose>
+        <geometry><mesh><uri>model://mars_rocks/meshes/mars_rock.obj</uri><scale>0.28 0.25 0.30</scale></mesh></geometry>
+      </collision>
+      <visual name="rock_08_visual">
+        <pose>1.0 -4.0 0.27 -0.05 0.10 -1.5</pose>
+        <geometry><mesh><uri>model://mars_rocks/meshes/mars_rock.obj</uri><scale>0.28 0.25 0.30</scale></mesh></geometry>
+        <material><ambient>0.36 0.16 0.09 1</ambient><diffuse>0.53 0.24 0.13 1</diffuse></material>
+      </visual>
+
+      <collision name="rock_09_collision">
+        <pose>5.0 -3.0 0.51 0.07 -0.10 2.4</pose>
+        <geometry><mesh><uri>model://mars_rocks/meshes/mars_rock.obj</uri><scale>0.46 0.40 0.42</scale></mesh></geometry>
+      </collision>
+      <visual name="rock_09_visual">
+        <pose>5.0 -3.0 0.51 0.07 -0.10 2.4</pose>
+        <geometry><mesh><uri>model://mars_rocks/meshes/mars_rock.obj</uri><scale>0.46 0.40 0.42</scale></mesh></geometry>
+        <material><ambient>0.25 0.09 0.05 1</ambient><diffuse>0.40 0.16 0.08 1</diffuse></material>
+      </visual>
+
+      <collision name="rock_10_collision">
+        <pose>-5.0 4.5 0.43 -0.04 0.08 -2.1</pose>
+        <geometry><mesh><uri>model://mars_rocks/meshes/mars_rock.obj</uri><scale>0.70 0.60 0.62</scale></mesh></geometry>
+      </collision>
+      <visual name="rock_10_visual">
+        <pose>-5.0 4.5 0.43 -0.04 0.08 -2.1</pose>
+        <geometry><mesh><uri>model://mars_rocks/meshes/mars_rock.obj</uri><scale>0.70 0.60 0.62</scale></mesh></geometry>
+        <material><ambient>0.29 0.11 0.06 1</ambient><diffuse>0.45 0.18 0.10 1</diffuse></material>
+      </visual>
+
+      <collision name="rock_11_collision">
+        <pose>6.0 4.2 0.25 0.05 -0.08 1.0</pose>
+        <geometry><mesh><uri>model://mars_rocks/meshes/mars_rock.obj</uri><scale>0.34 0.30 0.31</scale></mesh></geometry>
+      </collision>
+      <visual name="rock_11_visual">
+        <pose>6.0 4.2 0.25 0.05 -0.08 1.0</pose>
+        <geometry><mesh><uri>model://mars_rocks/meshes/mars_rock.obj</uri><scale>0.34 0.30 0.31</scale></mesh></geometry>
+        <material><ambient>0.35 0.15 0.08 1</ambient><diffuse>0.52 0.23 0.12 1</diffuse></material>
+      </visual>
+
+      <collision name="rock_12_collision">
+        <pose>-6.0 -1.5 0.27 -0.06 0.12 -0.3</pose>
+        <geometry><mesh><uri>model://mars_rocks/meshes/mars_rock.obj</uri><scale>0.50 0.44 0.46</scale></mesh></geometry>
+      </collision>
+      <visual name="rock_12_visual">
+        <pose>-6.0 -1.5 0.27 -0.06 0.12 -0.3</pose>
+        <geometry><mesh><uri>model://mars_rocks/meshes/mars_rock.obj</uri><scale>0.50 0.44 0.46</scale></mesh></geometry>
+        <material><ambient>0.28 0.11 0.06 1</ambient><diffuse>0.44 0.18 0.09 1</diffuse></material>
+      </visual>
+
+      <collision name="rock_13_collision">
+        <pose>0.8 2.7 0.36 0.08 -0.06 2.8</pose>
+        <geometry><mesh><uri>model://mars_rocks/meshes/mars_rock.obj</uri><scale>0.36 0.31 0.34</scale></mesh></geometry>
+      </collision>
+      <visual name="rock_13_visual">
+        <pose>0.8 2.7 0.36 0.08 -0.06 2.8</pose>
+        <geometry><mesh><uri>model://mars_rocks/meshes/mars_rock.obj</uri><scale>0.36 0.31 0.34</scale></mesh></geometry>
+        <material><ambient>0.32 0.13 0.07 1</ambient><diffuse>0.49 0.21 0.11 1</diffuse></material>
+      </visual>
+    </link>
+  </model>
+</sdf>

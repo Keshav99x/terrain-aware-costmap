@@ -1,0 +1,33 @@
+experiment:
+  id: inflation-radius-001
+  date: 2026-10-14
+  objective: Observe how inflation radius changes the visible safety field and navigation behavior.
+  environment: Nav2 TurtleBot 3 sandbox simulation
+  controlled_parameter: inflation_layer.inflation_radius
+  fixed_parameters:
+    resolution_m: 0.05
+    cost_scaling_factor: 3.0
+
+trials:
+  - inflation_radius_m: 0.35
+    observation: Robot navigated smoothly.
+  - inflation_radius_m: 0.70
+    observation: Baseline navigation was smooth.
+  - inflation_radius_m: 1.00
+    observation: Robot continued to navigate smoothly.
+
+conclusion:
+  result: No obvious qualitative navigation failure occurred across the tested radii.
+  interpretation: The sandbox routes tested had enough free space that inflation radius was not a limiting factor.
+  limitations:
+    - Start and goal poses were not recorded numerically.
+    - Path length, minimum clearance, and completion time were not captured automatically.
+    - The environment did not include a deliberately narrow passage.
+  next_steps:
+    - Create a minimal custom costmap layer that marks a configurable test zone.
+    - Add a repeatable goal and metric recorder.
+    - Add a narrow-passage scenario to expose inflation tradeoffs.
+
+final_state:
+  restored_inflation_radius_m: 0.70
+

@@ -1,0 +1,34 @@
+{
+  "control": {
+    "label": "control_crossing",
+    "trials": 5,
+    "success_rate": 1.0,
+    "mean_path_length_metres": 3.8752189611359653,
+    "stdev_path_length_metres": 0.0,
+    "mean_integrated_terrain_risk": 0.17935341670235275,
+    "stdev_integrated_terrain_risk": 0.0,
+    "mean_planning_time_seconds": 0.0006000000000000001,
+    "stdev_planning_time_seconds": 0.0012000000000000001,
+    "mean_wall_time_seconds": 0.0033421859999180014,
+    "stdev_wall_time_seconds": 0.0010033964395140685
+  },
+  "live": {
+    "label": "live_crossing",
+    "trials": 5,
+    "success_rate": 1.0,
+    "mean_path_length_metres": 3.8086575234423896,
+    "stdev_path_length_metres": 0.0,
+    "mean_integrated_terrain_risk": 0.15332379805856608,
+    "stdev_integrated_terrain_risk": 0.0,
+    "mean_planning_time_seconds": 0.0,
+    "stdev_planning_time_seconds": 0.0,
+    "mean_wall_time_seconds": 0.00319797739994101,
+    "stdev_wall_time_seconds": 0.0006238360520394879
+  },
+  "changes_percent": {
+    "path_length_metres": -1.7176174652609606,
+    "integrated_terrain_risk": -14.513031935702854,
+    "planning_time_seconds": -100.0,
+    "wall_time_seconds": -4.314798756877374
+  }
+}

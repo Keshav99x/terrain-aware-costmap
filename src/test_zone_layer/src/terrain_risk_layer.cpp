@@ -1,0 +1,326 @@
+#include "test_zone_layer/terrain_risk_layer.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <stdexcept>
+#include <string>
+
+#include "nav2_costmap_2d/cost_values.hpp"
+#include "nav2_util/node_utils.hpp"
+#include "pluginlib/class_list_macros.hpp"
+
+namespace test_zone_layer
+{
+
+namespace
+{
+
+double normalized(double value, double limit)
+{
+  return std::clamp(std::abs(value) / limit, 0.0, 1.0);
+}
+
+}  // namespace
+
+double TerrainRiskLayer::calculateRisk(
+  double slope_degrees,
+  double slope_limit_degrees,
+  double roughness,
+  double roughness_limit,
+  double step_height,
+  double step_limit,
+  double confidence,
+  double slope_weight,
+  double roughness_weight,
+  double step_weight,
+  double uncertainty_weight)
+{
+  if (slope_limit_degrees <= 0.0 || roughness_limit <= 0.0 || step_limit <= 0.0) {
+    throw std::invalid_argument("Terrain feature limits must be positive");
+  }
+  if (confidence < 0.0 || confidence > 1.0 ||
+    uncertainty_weight < 0.0 || uncertainty_weight > 1.0)
+  {
+    throw std::invalid_argument("Confidence and uncertainty weight must be in [0, 1]");
+  }
+  if (slope_weight < 0.0 || roughness_weight < 0.0 || step_weight < 0.0) {
+    throw std::invalid_argument("Terrain feature weights must be non-negative");
+  }
+
+  const double weight_sum = slope_weight + roughness_weight + step_weight;
+  if (weight_sum <= 0.0) {
+    throw std::invalid_argument("At least one terrain feature weight must be positive");
+  }
+
+  const double geometric_risk =
+    ((slope_weight * normalized(slope_degrees, slope_limit_degrees)) +
+    (roughness_weight * normalized(roughness, roughness_limit)) +
+    (step_weight * normalized(step_height, step_limit))) / weight_sum;
+  const double uncertainty_risk = 1.0 - confidence;
+
+  return std::clamp(
+    ((1.0 - uncertainty_weight) * geometric_risk) +
+    (uncertainty_weight * uncertainty_risk),
+    0.0, 1.0);
+}
+
+unsigned char TerrainRiskLayer::riskToCost(double risk, double lethal_threshold)
+{
+  if (lethal_threshold <= 0.0 || lethal_threshold > 1.0) {
+    throw std::invalid_argument("Lethal threshold must be in (0, 1]");
+  }
+
+  const double bounded_risk = std::clamp(risk, 0.0, 1.0);
+  if (bounded_risk >= lethal_threshold) {
+    return nav2_costmap_2d::LETHAL_OBSTACLE;
+  }
+  return static_cast<unsigned char>(std::lround(bounded_risk * 252.0));
+}
+
+void TerrainRiskLayer::onInitialize()
+{
+  const auto node = node_.lock();
+  if (!node) {
+    throw std::runtime_error("TerrainRiskLayer could not lock its lifecycle node");
+  }
+
+  enabled_ = nav2_util::declare_or_get_parameter(node, name_ + ".enabled", true);
+  input_mode_ = nav2_util::declare_or_get_parameter(
+    node, name_ + ".input_mode", std::string("static"));
+  risk_grid_topic_ = nav2_util::declare_or_get_parameter(
+    node, name_ + ".risk_grid_topic", std::string("/terrain/risk_grid"));
+  grid_timeout_seconds_ = nav2_util::declare_or_get_parameter(
+    node, name_ + ".grid_timeout_seconds", 2.0);
+  center_x_ = nav2_util::declare_or_get_parameter(node, name_ + ".center_x", 1.0);
+  center_y_ = nav2_util::declare_or_get_parameter(node, name_ + ".center_y", 0.5);
+  radius_ = nav2_util::declare_or_get_parameter(node, name_ + ".radius", 0.75);
+  const double slope_degrees =
+    nav2_util::declare_or_get_parameter(node, name_ + ".slope_degrees", 28.0);
+  const double slope_limit_degrees =
+    nav2_util::declare_or_get_parameter(node, name_ + ".slope_limit_degrees", 30.0);
+  const double roughness =
+    nav2_util::declare_or_get_parameter(node, name_ + ".roughness", 0.16);
+  const double roughness_limit =
+    nav2_util::declare_or_get_parameter(node, name_ + ".roughness_limit", 0.20);
+  const double step_height =
+    nav2_util::declare_or_get_parameter(node, name_ + ".step_height", 0.16);
+  const double step_limit =
+    nav2_util::declare_or_get_parameter(node, name_ + ".step_limit", 0.20);
+  const double confidence =
+    nav2_util::declare_or_get_parameter(node, name_ + ".confidence", 0.20);
+  const double slope_weight =
+    nav2_util::declare_or_get_parameter(node, name_ + ".slope_weight", 0.45);
+  const double roughness_weight =
+    nav2_util::declare_or_get_parameter(node, name_ + ".roughness_weight", 0.35);
+  const double step_weight =
+    nav2_util::declare_or_get_parameter(node, name_ + ".step_weight", 0.20);
+  const double uncertainty_weight =
+    nav2_util::declare_or_get_parameter(node, name_ + ".uncertainty_weight", 0.25);
+  lethal_threshold_ =
+    nav2_util::declare_or_get_parameter(node, name_ + ".lethal_threshold", 0.90);
+
+  if (input_mode_ != "static" && input_mode_ != "grid") {
+    throw std::invalid_argument("TerrainRiskLayer input_mode must be 'static' or 'grid'");
+  }
+  if (radius_ < 0.0 || grid_timeout_seconds_ <= 0.0) {
+    throw std::invalid_argument("TerrainRiskLayer radius and grid timeout must be valid");
+  }
+
+  if (input_mode_ == "static") {
+    risk_score_ = calculateRisk(
+      slope_degrees, slope_limit_degrees,
+      roughness, roughness_limit,
+      step_height, step_limit,
+      confidence,
+      slope_weight, roughness_weight, step_weight,
+      uncertainty_weight);
+    risk_cost_ = riskToCost(risk_score_, lethal_threshold_);
+  } else {
+    risk_grid_subscription_ = node->create_subscription<nav_msgs::msg::OccupancyGrid>(
+      risk_grid_topic_, rclcpp::QoS(1).transient_local().reliable(),
+      std::bind(&TerrainRiskLayer::riskGridCallback, this, std::placeholders::_1));
+  }
+  current_ = true;
+
+  if (input_mode_ == "static") {
+    RCLCPP_INFO(
+      logger_,
+      "TerrainRiskLayer initialized in static mode: center=(%.2f, %.2f) radius=%.2f "
+      "slope=%.1fdeg roughness=%.3fm step=%.3fm confidence=%.2f risk=%.3f cost=%u",
+      center_x_, center_y_, radius_, slope_degrees, roughness, step_height,
+      confidence, risk_score_, risk_cost_);
+  } else {
+    RCLCPP_INFO(
+      logger_,
+      "TerrainRiskLayer initialized in live grid mode: topic=%s timeout=%.2fs",
+      risk_grid_topic_.c_str(), grid_timeout_seconds_);
+  }
+}
+
+void TerrainRiskLayer::reset()
+{
+  current_ = true;
+}
+
+bool TerrainRiskLayer::isClearable()
+{
+  return false;
+}
+
+void TerrainRiskLayer::updateBounds(
+  double, double, double,
+  double * min_x, double * min_y, double * max_x, double * max_y)
+{
+  if (!enabled_) {
+    return;
+  }
+
+  if (input_mode_ == "grid") {
+    nav_msgs::msg::OccupancyGrid::SharedPtr grid;
+    {
+      std::lock_guard<std::mutex> lock(risk_grid_mutex_);
+      grid = latest_risk_grid_;
+    }
+    if (grid) {
+      updateGridBounds(*grid, min_x, min_y, max_x, max_y);
+    }
+    return;
+  }
+
+  *min_x = std::min(*min_x, center_x_ - radius_);
+  *min_y = std::min(*min_y, center_y_ - radius_);
+  *max_x = std::max(*max_x, center_x_ + radius_);
+  *max_y = std::max(*max_y, center_y_ + radius_);
+}
+
+void TerrainRiskLayer::updateCosts(
+  nav2_costmap_2d::Costmap2D & master_grid,
+  int min_i, int min_j, int max_i, int max_j)
+{
+  if (!enabled_) {
+    return;
+  }
+
+
+  if (input_mode_ == "grid") {
+    nav_msgs::msg::OccupancyGrid::SharedPtr grid;
+    {
+      std::lock_guard<std::mutex> lock(risk_grid_mutex_);
+      grid = latest_risk_grid_;
+    }
+    if (grid && riskGridFresh(*grid)) {
+      updateGridCosts(*grid, master_grid, min_i, min_j, max_i, max_j);
+    }
+    return;
+  }
+
+  if (risk_cost_ == nav2_costmap_2d::FREE_SPACE) {
+    return;
+  }
+
+  const double radius_squared = radius_ * radius_;
+  for (int j = min_j; j < max_j; ++j) {
+    for (int i = min_i; i < max_i; ++i) {
+      double world_x;
+      double world_y;
+      master_grid.mapToWorld(
+        static_cast<unsigned int>(i), static_cast<unsigned int>(j), world_x, world_y);
+
+      const double dx = world_x - center_x_;
+      const double dy = world_y - center_y_;
+      if ((dx * dx) + (dy * dy) > radius_squared) {
+        continue;
+      }
+
+      const auto old_cost = master_grid.getCost(i, j);
+      if (old_cost == nav2_costmap_2d::NO_INFORMATION || old_cost < risk_cost_) {
+        master_grid.setCost(i, j, risk_cost_);
+      }
+    }
+  }
+}
+
+void TerrainRiskLayer::riskGridCallback(
+  const nav_msgs::msg::OccupancyGrid::SharedPtr message)
+{
+  if (message->info.resolution <= 0.0F || message->info.width == 0U ||
+    message->info.height == 0U ||
+    message->data.size() !=
+    static_cast<std::size_t>(message->info.width) * message->info.height)
+  {
+    RCLCPP_WARN(logger_, "Rejected malformed terrain risk grid");
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(risk_grid_mutex_);
+    latest_risk_grid_ = message;
+  }
+  current_ = true;
+}
+
+bool TerrainRiskLayer::riskGridFresh(const nav_msgs::msg::OccupancyGrid & grid) const
+{
+  const auto node = node_.lock();
+  if (!node || rclcpp::Time(grid.header.stamp).nanoseconds() == 0) {
+    return true;
+  }
+  const double age = (node->now() - rclcpp::Time(grid.header.stamp)).seconds();
+  return age <= grid_timeout_seconds_;
+}
+
+void TerrainRiskLayer::updateGridBounds(
+  const nav_msgs::msg::OccupancyGrid & grid,
+  double * min_x, double * min_y, double * max_x, double * max_y) const
+{
+  const double width = static_cast<double>(grid.info.width) * grid.info.resolution;
+  const double height = static_cast<double>(grid.info.height) * grid.info.resolution;
+  *min_x = std::min(*min_x, grid.info.origin.position.x);
+  *min_y = std::min(*min_y, grid.info.origin.position.y);
+  *max_x = std::max(*max_x, grid.info.origin.position.x + width);
+  *max_y = std::max(*max_y, grid.info.origin.position.y + height);
+}
+
+void TerrainRiskLayer::updateGridCosts(
+  const nav_msgs::msg::OccupancyGrid & grid,
+  nav2_costmap_2d::Costmap2D & master_grid,
+  int min_i, int min_j, int max_i, int max_j) const
+{
+  for (std::uint32_t row = 0; row < grid.info.height; ++row) {
+    for (std::uint32_t column = 0; column < grid.info.width; ++column) {
+      const auto grid_index = static_cast<std::size_t>(row) * grid.info.width + column;
+      const auto occupancy = grid.data[grid_index];
+      if (occupancy < 0) {
+        continue;
+      }
+      const double world_x = grid.info.origin.position.x +
+        (static_cast<double>(column) + 0.5) * grid.info.resolution;
+      const double world_y = grid.info.origin.position.y +
+        (static_cast<double>(row) + 0.5) * grid.info.resolution;
+      unsigned int map_x;
+      unsigned int map_y;
+      if (!master_grid.worldToMap(world_x, world_y, map_x, map_y)) {
+        continue;
+      }
+      if (map_x < static_cast<unsigned int>(std::max(0, min_i)) ||
+        map_y < static_cast<unsigned int>(std::max(0, min_j)) ||
+        map_x >= static_cast<unsigned int>(std::max(0, max_i)) ||
+        map_y >= static_cast<unsigned int>(std::max(0, max_j)))
+      {
+        continue;
+      }
+      const auto terrain_cost = riskToCost(
+        static_cast<double>(occupancy) / 100.0, lethal_threshold_);
+      const auto old_cost = master_grid.getCost(map_x, map_y);
+      if (old_cost == nav2_costmap_2d::NO_INFORMATION || old_cost < terrain_cost) {
+        master_grid.setCost(map_x, map_y, terrain_cost);
+      }
+    }
+  }
+}
+
+}  // namespace test_zone_layer
+
+PLUGINLIB_EXPORT_CLASS(test_zone_layer::TerrainRiskLayer, nav2_costmap_2d::Layer)

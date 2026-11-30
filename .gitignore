@@ -1,0 +1,32 @@
+# Allow-list: only the source tree, tools, docs, and recorded results are tracked.
+/*
+!/.gitignore
+!/README.md
+!/LICENSE
+!/setup_project.bash
+!/src/
+!/tools/
+!/docs/
+!/results/
+
+# Report generators are not part of the runnable project.
+/tools/build_midsem_report.py
+/tools/build_formatted_midsem_report.py
+
+# Python and editor clutter
+__pycache__/
+*.pyc
+.vscode/
+.idea/
+
+# ROS / colcon artifacts and recordings
+build/
+install/
+log/
+.ros/
+*.bag
+*.db3
+*.mcap
+*.pgm
+*.posegraph
+*.data

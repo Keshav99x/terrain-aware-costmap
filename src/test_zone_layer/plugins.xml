@@ -1,0 +1,18 @@
+<library path="test_zone_layer">
+  <class
+    name="test_zone_layer::TestZoneLayer"
+    type="test_zone_layer::TestZoneLayer"
+    base_class_type="nav2_costmap_2d::Layer">
+    <description>
+      Marks a configurable circular region in the master costmap for learning and experiments.
+    </description>
+  </class>
+  <class
+    name="test_zone_layer::TerrainRiskLayer"
+    type="test_zone_layer::TerrainRiskLayer"
+    base_class_type="nav2_costmap_2d::Layer">
+    <description>
+      Fuses slope, roughness, step height, and observation confidence into a graded terrain cost.
+    </description>
+  </class>
+</library>

@@ -1,0 +1,28 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>test_zone_layer</name>
+  <version>0.1.0</version>
+  <description>Nav2 costmap layers (TestZoneLayer, TerrainRiskLayer) and a live depth-camera elevation mapper that estimates slope, roughness, step height, and confidence.</description>
+  <maintainer email="krishnankeshav539@gmail.com">Keshav Krishnan</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>diagnostic_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>nav_msgs</depend>
+  <depend>nav2_costmap_2d</depend>
+  <depend>nav2_util</depend>
+  <depend>pluginlib</depend>
+  <depend>rclcpp</depend>
+  <depend>sensor_msgs</depend>
+  <depend>tf2</depend>
+  <depend>tf2_ros</depend>
+  <depend>tf2_sensor_msgs</depend>
+
+  <test_depend>ament_cmake_gtest</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

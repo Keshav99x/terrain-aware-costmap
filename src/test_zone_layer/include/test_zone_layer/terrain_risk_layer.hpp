@@ -1,0 +1,90 @@
+#ifndef TEST_ZONE_LAYER__TERRAIN_RISK_LAYER_HPP_
+#define TEST_ZONE_LAYER__TERRAIN_RISK_LAYER_HPP_
+
+#include <memory>
+#include <mutex>
+#include <string>
+
+#include "nav_msgs/msg/occupancy_grid.hpp"
+#include "nav2_costmap_2d/cost_values.hpp"
+#include "nav2_costmap_2d/layer.hpp"
+#include "rclcpp/subscription.hpp"
+
+namespace test_zone_layer
+{
+
+class TerrainRiskLayer : public nav2_costmap_2d::Layer
+{
+public:
+  TerrainRiskLayer() = default;
+
+  void reset() override;
+  bool isClearable() override;
+
+  void updateBounds(
+    double robot_x,
+    double robot_y,
+    double robot_yaw,
+    double * min_x,
+    double * min_y,
+    double * max_x,
+    double * max_y) override;
+
+  void updateCosts(
+    nav2_costmap_2d::Costmap2D & master_grid,
+    int min_i,
+    int min_j,
+    int max_i,
+    int max_j) override;
+
+  static double calculateRisk(
+    double slope_degrees,
+    double slope_limit_degrees,
+    double roughness,
+    double roughness_limit,
+    double step_height,
+    double step_limit,
+    double confidence,
+    double slope_weight,
+    double roughness_weight,
+    double step_weight,
+    double uncertainty_weight);
+
+  static unsigned char riskToCost(double risk, double lethal_threshold);
+
+protected:
+  void onInitialize() override;
+
+  void riskGridCallback(const nav_msgs::msg::OccupancyGrid::SharedPtr message);
+  bool riskGridFresh(const nav_msgs::msg::OccupancyGrid & grid) const;
+  void updateGridBounds(
+    const nav_msgs::msg::OccupancyGrid & grid,
+    double * min_x,
+    double * min_y,
+    double * max_x,
+    double * max_y) const;
+  void updateGridCosts(
+    const nav_msgs::msg::OccupancyGrid & grid,
+    nav2_costmap_2d::Costmap2D & master_grid,
+    int min_i,
+    int min_j,
+    int max_i,
+    int max_j) const;
+
+  double center_x_{1.0};
+  double center_y_{0.5};
+  double radius_{0.75};
+  double risk_score_{0.0};
+  double lethal_threshold_{0.90};
+  double grid_timeout_seconds_{2.0};
+  unsigned char risk_cost_{nav2_costmap_2d::FREE_SPACE};
+  std::string input_mode_{"static"};
+  std::string risk_grid_topic_{"/terrain/risk_grid"};
+  rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr risk_grid_subscription_;
+  mutable std::mutex risk_grid_mutex_;
+  nav_msgs::msg::OccupancyGrid::SharedPtr latest_risk_grid_;
+};
+
+}  // namespace test_zone_layer
+
+#endif  // TEST_ZONE_LAYER__TERRAIN_RISK_LAYER_HPP_
