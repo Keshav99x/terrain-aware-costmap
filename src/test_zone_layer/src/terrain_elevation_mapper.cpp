@@ -103,6 +103,8 @@ private:
     config.roughness_weight = declare_parameter<double>("roughness_weight", 0.35);
     config.step_weight = declare_parameter<double>("step_weight", 0.20);
     config.uncertainty_weight = declare_parameter<double>("uncertainty_weight", 0.25);
+    config.lethal_slope_degrees = declare_parameter<double>("lethal_slope_degrees", 0.0);
+    config.lethal_step_height = declare_parameter<double>("lethal_step_height", 0.0);
     model_config_ = config;
     return config;
   }
@@ -216,6 +218,7 @@ private:
     double max_roughness = 0.0;
     double max_step = 0.0;
     double confidence_sum = 0.0;
+    std::size_t lethal_cells = 0;
     for (int row = 0; row < height_; ++row) {
       for (int column = 0; column < width_; ++column) {
         const double x = origin_x + (static_cast<double>(column) + 0.5) * resolution;
@@ -233,12 +236,15 @@ private:
         max_roughness = std::max(max_roughness, descriptor->roughness);
         max_step = std::max(max_step, descriptor->step_height);
         confidence_sum += descriptor->confidence;
+        if (descriptor->risk >= lethal_threshold_) {
+          ++lethal_cells;
+        }
       }
     }
     risk_publisher_->publish(risk_grid);
     publishElevationCloud(descriptors, stamp);
     publishDiagnostics(
-      descriptors.size(), max_risk, max_slope, max_roughness, max_step,
+      descriptors.size(), lethal_cells, max_risk, max_slope, max_roughness, max_step,
       descriptors.empty() ? 0.0 : confidence_sum / static_cast<double>(descriptors.size()),
       now_seconds);
 
@@ -317,6 +323,7 @@ private:
 
   void publishDiagnostics(
     std::size_t published_cells,
+    std::size_t lethal_cells,
     double max_risk,
     double max_slope,
     double max_roughness,
@@ -343,6 +350,7 @@ private:
       diagnosticValue("accepted_points", std::to_string(accepted_points_)),
       diagnosticValue("stored_cells", std::to_string(model_.cellCount())),
       diagnosticValue("published_cells", std::to_string(published_cells)),
+      diagnosticValue("lethal_cells", std::to_string(lethal_cells)),
       diagnosticValue("max_risk", std::to_string(max_risk)),
       diagnosticValue("max_slope_degrees", std::to_string(max_slope)),
       diagnosticValue("max_roughness_m", std::to_string(max_roughness)),

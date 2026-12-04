@@ -231,10 +231,16 @@ std::optional<TerrainDescriptor> TerrainGridModel::describeKey(
   }
 
   double squared_residual_sum = 0.0;
+  double minimum_residual = std::numeric_limits<double>::infinity();
+  double maximum_residual = -std::numeric_limits<double>::infinity();
+  const double normal_length = std::sqrt((plane[0] * plane[0]) + (plane[1] * plane[1]) + 1.0);
   for (const auto & neighbour : neighbours) {
     const double predicted = (plane[0] * neighbour.x) + (plane[1] * neighbour.y) + plane[2];
     const double residual = neighbour.z - predicted;
     squared_residual_sum += (residual * residual) + neighbour.variance;
+    // Perpendicular distance to the plane.
+    minimum_residual = std::min(minimum_residual, residual / normal_length);
+    maximum_residual = std::max(maximum_residual, residual / normal_length);
   }
 
   const double slope_degrees =
@@ -250,13 +256,21 @@ std::optional<TerrainDescriptor> TerrainGridModel::describeKey(
   const double confidence = temporalConfidence(
     total_samples, config_.confidence_samples, age_seconds,
     config_.observation_decay_seconds, coverage);
-  const double risk = TerrainRiskLayer::calculateRisk(
+  const double residual_range = maximum_residual - minimum_residual;
+  double risk = TerrainRiskLayer::calculateRisk(
     slope_degrees, config_.slope_limit_degrees,
     roughness, config_.roughness_limit,
     step_height, config_.step_limit,
     confidence,
     config_.slope_weight, config_.roughness_weight, config_.step_weight,
     config_.uncertainty_weight);
+  const bool exceeds_slope =
+    config_.lethal_slope_degrees > 0.0 && slope_degrees > config_.lethal_slope_degrees;
+  const bool exceeds_step =
+    config_.lethal_step_height > 0.0 && residual_range > config_.lethal_step_height;
+  if (exceeds_slope || exceeds_step) {
+    risk = 1.0;
+  }
 
   TerrainDescriptor descriptor;
   descriptor.valid = true;
@@ -266,6 +280,7 @@ std::optional<TerrainDescriptor> TerrainGridModel::describeKey(
   descriptor.slope_degrees = slope_degrees;
   descriptor.roughness = roughness;
   descriptor.step_height = step_height;
+  descriptor.residual_range = residual_range;
   descriptor.confidence = confidence;
   descriptor.age_seconds = age_seconds;
   descriptor.risk = risk;

@@ -57,6 +57,10 @@ protected:
 
   void riskGridCallback(const nav_msgs::msg::OccupancyGrid::SharedPtr message);
   bool riskGridFresh(const nav_msgs::msg::OccupancyGrid & grid) const;
+  // Planar transform from the risk grid frame to this costmap's global frame,
+  // so the layer works in costmaps that use another frame (e.g. odom).
+  bool updateGridTransform(const nav_msgs::msg::OccupancyGrid & grid);
+  void gridToGlobal(double grid_x, double grid_y, double & global_x, double & global_y) const;
   void updateGridBounds(
     const nav_msgs::msg::OccupancyGrid & grid,
     double * min_x,
@@ -83,6 +87,11 @@ protected:
   rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr risk_grid_subscription_;
   mutable std::mutex risk_grid_mutex_;
   nav_msgs::msg::OccupancyGrid::SharedPtr latest_risk_grid_;
+  bool grid_transform_valid_{false};
+  double grid_to_global_x_{0.0};
+  double grid_to_global_y_{0.0};
+  double grid_to_global_cos_{1.0};
+  double grid_to_global_sin_{0.0};
 };
 
 }  // namespace test_zone_layer

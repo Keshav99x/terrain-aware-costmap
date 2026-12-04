@@ -7,9 +7,13 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 #include "nav2_costmap_2d/cost_values.hpp"
+#include "nav2_costmap_2d/layered_costmap.hpp"
 #include "nav2_util/node_utils.hpp"
+#include "tf2/exceptions.hpp"
+#include "tf2_ros/buffer.hpp"
 #include "pluginlib/class_list_macros.hpp"
 
 namespace test_zone_layer
@@ -184,7 +188,7 @@ void TerrainRiskLayer::updateBounds(
       std::lock_guard<std::mutex> lock(risk_grid_mutex_);
       grid = latest_risk_grid_;
     }
-    if (grid) {
+    if (grid && updateGridTransform(*grid)) {
       updateGridBounds(*grid, min_x, min_y, max_x, max_y);
     }
     return;
@@ -211,7 +215,7 @@ void TerrainRiskLayer::updateCosts(
       std::lock_guard<std::mutex> lock(risk_grid_mutex_);
       grid = latest_risk_grid_;
     }
-    if (grid && riskGridFresh(*grid)) {
+    if (grid && grid_transform_valid_ && riskGridFresh(*grid)) {
       updateGridCosts(*grid, master_grid, min_i, min_j, max_i, max_j);
     }
     return;
@@ -271,16 +275,65 @@ bool TerrainRiskLayer::riskGridFresh(const nav_msgs::msg::OccupancyGrid & grid) 
   return age <= grid_timeout_seconds_;
 }
 
+bool TerrainRiskLayer::updateGridTransform(const nav_msgs::msg::OccupancyGrid & grid)
+{
+  grid_transform_valid_ = false;
+  const std::string global_frame = layered_costmap_ ?
+    layered_costmap_->getGlobalFrameID() : grid.header.frame_id;
+  if (grid.header.frame_id.empty() || grid.header.frame_id == global_frame || tf_ == nullptr) {
+    grid_to_global_x_ = 0.0;
+    grid_to_global_y_ = 0.0;
+    grid_to_global_cos_ = 1.0;
+    grid_to_global_sin_ = 0.0;
+    grid_transform_valid_ = true;
+    return true;
+  }
+  try {
+    const auto transform = tf_->lookupTransform(
+      global_frame, grid.header.frame_id, tf2::TimePointZero);
+    const auto & q = transform.transform.rotation;
+    const double yaw = std::atan2(
+      2.0 * ((q.w * q.z) + (q.x * q.y)), 1.0 - 2.0 * ((q.y * q.y) + (q.z * q.z)));
+    grid_to_global_x_ = transform.transform.translation.x;
+    grid_to_global_y_ = transform.transform.translation.y;
+    grid_to_global_cos_ = std::cos(yaw);
+    grid_to_global_sin_ = std::sin(yaw);
+    grid_transform_valid_ = true;
+  } catch (const tf2::TransformException & exception) {
+    RCLCPP_WARN_THROTTLE(
+      logger_, *clock_, 5000, "TerrainRiskLayer cannot transform %s -> %s: %s",
+      grid.header.frame_id.c_str(), global_frame.c_str(), exception.what());
+  }
+  return grid_transform_valid_;
+}
+
+void TerrainRiskLayer::gridToGlobal(
+  double grid_x, double grid_y, double & global_x, double & global_y) const
+{
+  global_x = grid_to_global_x_ + (grid_to_global_cos_ * grid_x) - (grid_to_global_sin_ * grid_y);
+  global_y = grid_to_global_y_ + (grid_to_global_sin_ * grid_x) + (grid_to_global_cos_ * grid_y);
+}
+
 void TerrainRiskLayer::updateGridBounds(
   const nav_msgs::msg::OccupancyGrid & grid,
   double * min_x, double * min_y, double * max_x, double * max_y) const
 {
   const double width = static_cast<double>(grid.info.width) * grid.info.resolution;
   const double height = static_cast<double>(grid.info.height) * grid.info.resolution;
-  *min_x = std::min(*min_x, grid.info.origin.position.x);
-  *min_y = std::min(*min_y, grid.info.origin.position.y);
-  *max_x = std::max(*max_x, grid.info.origin.position.x + width);
-  *max_y = std::max(*max_y, grid.info.origin.position.y + height);
+  const double x0 = grid.info.origin.position.x;
+  const double y0 = grid.info.origin.position.y;
+  for (const auto & [corner_x, corner_y] : {
+      std::pair<double, double>{x0, y0}, {x0 + width, y0},
+      {x0, y0 + height}, {x0 + width, y0 + height}})
+  {
+    double global_x;
+    double global_y;
+    gridToGlobal(corner_x, corner_y, global_x, global_y);
+    *min_x = std::min(*min_x, global_x);
+    *min_y = std::min(*min_y, global_y);
+    *max_x = std::max(*max_x, global_x);
+    *max_y = std::max(*max_y, global_y);
+  }
 }
 
 void TerrainRiskLayer::updateGridCosts(
@@ -295,10 +348,12 @@ void TerrainRiskLayer::updateGridCosts(
       if (occupancy < 0) {
         continue;
       }
-      const double world_x = grid.info.origin.position.x +
-        (static_cast<double>(column) + 0.5) * grid.info.resolution;
-      const double world_y = grid.info.origin.position.y +
-        (static_cast<double>(row) + 0.5) * grid.info.resolution;
+      double world_x;
+      double world_y;
+      gridToGlobal(
+        grid.info.origin.position.x + (static_cast<double>(column) + 0.5) * grid.info.resolution,
+        grid.info.origin.position.y + (static_cast<double>(row) + 0.5) * grid.info.resolution,
+        world_x, world_y);
       unsigned int map_x;
       unsigned int map_y;
       if (!master_grid.worldToMap(world_x, world_y, map_x, map_y)) {

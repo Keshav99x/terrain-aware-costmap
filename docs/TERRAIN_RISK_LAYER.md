@@ -42,6 +42,10 @@ The risk model normalizes slope by 30 degrees, roughness by 0.20 m, and step
 height by 0.20 m. Default geometric weights are 0.45, 0.35, and 0.20. Geometry
 contributes 75 percent of risk and uncertainty contributes 25 percent.
 
+Since 4 December 2026 the launch passes `min_elevation:=-0.60` and
+`max_elevation:=0.80` to the mapper so crater floors and rims inside the
+Mars world are not discarded as outliers.
+
 ## Run the live demonstration
 
 ```bash
@@ -96,12 +100,55 @@ control path can be scored against the same type of terrain evidence.
 - maximum risk 0.688 and mean confidence 0.763;
 - 16 automated tests passed;
 - the planner server reached lifecycle state `active`;
-- repeated Gazebo world-pose samples remained fixed at approximately
-  `x=-0.000002 m`, `y=0.0 m`, `z=0.147113 m`; and
+- the rover pose of `z=0.147113 m` reported at the time was later found to be
+  a heightfield misalignment artefact (see `MARS_TERRAIN_PORT.md`, fixed on
+  4 December 2026); and
 - in the earlier controlled feature world, five of five matched planner
   requests succeeded in both modes and
 - the terrain-aware path reduced measured integrated risk from 0.179 to 0.153
   in the crossing-goal scenario.
+
+## Uneven-terrain fixes (4 December 2026)
+
+A headless reproduction with simulator ground truth found four separate
+problems behind the rover "sliding sideways" and getting "stuck":
+
+| Problem | Evidence | Fix |
+|---|---|---|
+| Planar odometry: DiffDrive odom has z, roll and pitch always 0, so the camera is placed at the wrong height and tilt on slopes | odom -> base_footprint z stayed 0 while true pitch reached 10 deg | `robot_localization` 3-D EKF (`config/ekf_3d_odometry.yaml`) fuses wheel body velocity and IMU roll/pitch/rates; height comes from integrating velocity through the attitude. `odometry_source:=imu_ekf` (default). Height error vs ground truth: 1.1 cm median, 2.9 cm max over 12.6 m. |
+| Broken IMU: `nav2_minimal_tb3_sim`'s SDF declares `imu_link` with no joint, so the IMU is a separate free-falling body (identity orientation, ~0 rate, ~0 acceleration) | IMU orientation w = 1.0 and acceleration ~0 for a whole run | The launch writes a robot override that attaches `imu_link` with a fixed joint (base_link + 0.068 m) and negligible mass. |
+| Real sideways creep: the stock wheels use force-dependent lateral slip (`slip1 = 0.035` along the axle), so gravity pushes the robot sideways on slopes | Ground-truth lateral speed up to 0.28 m/s; 18 % of moving samples above 5 cm/s | `wheel_lateral_slip:=0.0` (default) in the override. Samples above 5 cm/s dropped to 0.6 %. |
+| Fake walls: the planar lidar (0.13 m high) hits the ground whenever the robot pitches or terrain rises. SLAM Toolbox and the obstacle layers record those hits as walls | 61-85 % of occupied `/map` cells had no rock nearby; the robot was boxed in by a lethal ring | `terrain_scan_filter.py` drops returns within 7 cm of the mapped surface (`/scan_filtered`, used by SLAM). By default the costmaps no longer use lidar at all (`lidar_obstacles:=False`); both costmaps use the terrain layer, as Mars rover autonomy uses stereo height maps. |
+
+The terrain layer itself also changed:
+
+- **Measured robot limits become lethal.** Gazebo ramp and step trials on
+  the terrain friction showed the TurtleBot climbs 10 deg but fails 15 deg
+  (chassis approach angle about 11 deg) and mounts 1 cm but not 2 cm steps.
+  Cells steeper than `lethal_slope_degrees` (11) or with a plane-fit
+  residual range above `lethal_step_height` (0.02 m, about a 4.5 cm sharp
+  edge) get risk 1.0. The soft slope normalisation also uses 11 deg.
+- **Local costmap.** The layer now transforms the risk grid into the
+  costmap's own frame, so it also runs in the controller's `odom`-frame local
+  costmap.
+- **Ground truth.** An OdometryPublisher on the robot publishes
+  `/ground_truth/odom` (true 3-D world pose, off `/tf`) for evaluation.
+
+![Old vs new stack](images/uneven_terrain_ab_paths.png)
+
+Reproduce with `tools/run_nav_trial.bash`, `tools/analyze_nav_bag.py` and
+`tools/plot_nav_runs.py`; robot limits with `tools/measure_robot_capability.py`.
+
+Result on the same goal (-6.86, -2.95): the stock stack ended 7.87 m from the
+goal, boxed in by lidar walls near the start; the new stack reached 3.21 m and
+stopped because the goal lies inside terrain steeper than the robot's limit.
+Remaining issue: SLAM Toolbox's map -> odom correction still jumps up to about
+1.1 m on this terrain, which is what looks like sideways teleporting in RViz.
+That is a SLAM localization problem (the adaptive SLAM work in `project.md`).
+
+Note: the Gazebo world is the generator's terrain mirrored in y. A feature
+the generator places at (x, y) appears in the world at (x, -y); for example
+the large crater is at world (-4.2, 2.8).
 
 ## Simulator frame convention
 

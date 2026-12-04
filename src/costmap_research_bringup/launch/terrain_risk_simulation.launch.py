@@ -1,5 +1,6 @@
 """Launch the TurtleBot 3 simulation with the evidence-weighted terrain-risk layer."""
 
+import json
 import os
 import tempfile
 
@@ -35,6 +36,7 @@ def _float_argument(context, name):
 
 def _configure_simulation(context):
     nav2_share = get_package_share_directory("nav2_bringup")
+    tb3_sim_share = get_package_share_directory("nav2_minimal_tb3_sim")
     project_share = get_package_share_directory("costmap_research_bringup")
     source_params = os.path.join(nav2_share, "params", "nav2_params.yaml")
 
@@ -46,11 +48,8 @@ def _configure_simulation(context):
         "initial_transform_timeout"
     ] = 10.0
     global_params["initial_transform_timeout"] = 10.0
-    plugins = [name for name in global_params["plugins"] if name != "terrain_risk_layer"]
-    inflation_index = plugins.index("inflation_layer")
-    plugins.insert(inflation_index, "terrain_risk_layer")
-    global_params["plugins"] = plugins
-    global_params["terrain_risk_layer"] = {
+    local_params = params["local_costmap"]["local_costmap"]["ros__parameters"]
+    terrain_layer = {
         "plugin": "test_zone_layer::TerrainRiskLayer",
         "enabled": LaunchConfiguration("risk_enabled").perform(context).lower()
         in ("true", "1", "yes"),
@@ -74,6 +73,54 @@ def _configure_simulation(context):
         "lethal_threshold": _float_argument(context, "lethal_threshold"),
     }
 
+    # On rough ground a planar lidar mostly measures the ground itself, so by
+    # default both costmaps use the depth-camera terrain layer only (as Mars
+    # rover autonomy uses stereo height maps). lidar_obstacles:=True restores
+    # the stock SLAM static layer and lidar obstacle/voxel layers.
+    lidar_obstacles = LaunchConfiguration("lidar_obstacles").perform(context).lower() in (
+        "true", "1", "yes",
+    )
+    if lidar_obstacles:
+        global_plugins = [
+            name for name in global_params["plugins"] if name != "inflation_layer"
+        ] + ["terrain_risk_layer", "inflation_layer"]
+        local_plugins = [
+            name for name in local_params["plugins"] if name != "inflation_layer"
+        ] + ["terrain_risk_layer", "inflation_layer"]
+    else:
+        global_plugins = ["terrain_risk_layer", "inflation_layer"]
+        local_plugins = ["terrain_risk_layer", "inflation_layer"]
+        # Without a static layer the global costmap needs an explicit extent
+        # covering the 18 m world.
+        global_params.update({"width": 20, "height": 20, "origin_x": -10.0, "origin_y": -10.0})
+    global_params["plugins"] = global_plugins
+    local_params["plugins"] = local_plugins
+    global_params["terrain_risk_layer"] = dict(terrain_layer)
+    local_params["terrain_risk_layer"] = dict(terrain_layer)
+
+    # Lidar ground-return filtering: costmaps and SLAM read the filtered scan.
+    scan_filter = LaunchConfiguration("scan_filter").perform(context).lower() in (
+        "true", "1", "yes",
+    )
+    scan_topic = "/scan_filtered" if scan_filter else "/scan"
+    params["global_costmap"]["global_costmap"]["ros__parameters"]["obstacle_layer"]["scan"][
+        "topic"
+    ] = scan_topic
+    params["local_costmap"]["local_costmap"]["ros__parameters"]["voxel_layer"]["scan"][
+        "topic"
+    ] = scan_topic
+    with open(
+        os.path.join(
+            get_package_share_directory("slam_toolbox"), "config",
+            "mapper_params_online_sync.yaml",
+        ),
+        "r",
+        encoding="utf-8",
+    ) as slam_file:
+        slam_params = yaml.safe_load(slam_file)
+    slam_params["slam_toolbox"]["ros__parameters"]["scan_topic"] = scan_topic
+    params["slam_toolbox"] = slam_params["slam_toolbox"]
+
     temp_params = tempfile.NamedTemporaryFile(
         mode="w",
         prefix="terrain_risk_nav2_params_",
@@ -91,6 +138,10 @@ def _configure_simulation(context):
     )
     world_path = os.path.join(project_share, "worlds", "test_zone_world.sdf")
     model_path = os.path.join(project_share, "models")
+    with open(
+        os.path.join(model_path, "mars_terrain", "terrain_metadata.json"), "r", encoding="utf-8"
+    ) as metadata_file:
+        spawn_z = json.load(metadata_file)["spawn_z_metres"]
     existing_resource_path = os.environ.get("GZ_SIM_RESOURCE_PATH", "")
     resource_path = os.pathsep.join(
         path for path in (model_path, existing_resource_path) if path
@@ -122,6 +173,18 @@ def _configure_simulation(context):
         output="screen",
     )
 
+    # Simulator ground truth (true 3-D world pose of the robot), published by an
+    # OdometryPublisher added to the robot model below. It stays off /tf so it
+    # is only used for evaluation (slip, odometry and SLAM trajectory error).
+    ground_truth_bridge = Node(
+        package="ros_gz_bridge",
+        executable="parameter_bridge",
+        name="ground_truth_bridge",
+        arguments=["/ground_truth/odom@nav_msgs/msg/Odometry[gz.msgs.Odometry"],
+        parameters=[{"use_sim_time": True}],
+        output="screen",
+    )
+
     terrain_mapper = Node(
         package="test_zone_layer",
         executable="terrain_elevation_mapper",
@@ -139,6 +202,8 @@ def _configure_simulation(context):
                 "width_cells": int(LaunchConfiguration("terrain_width_cells").perform(context)),
                 "height_cells": int(LaunchConfiguration("terrain_height_cells").perform(context)),
                 "point_stride": int(LaunchConfiguration("point_stride").perform(context)),
+                "min_elevation": _float_argument(context, "min_elevation"),
+                "max_elevation": _float_argument(context, "max_elevation"),
                 "observation_decay_seconds": _float_argument(
                     context, "observation_decay_seconds"
                 ),
@@ -152,15 +217,130 @@ def _configure_simulation(context):
                 "roughness_weight": _float_argument(context, "roughness_weight"),
                 "step_weight": _float_argument(context, "step_weight"),
                 "uncertainty_weight": _float_argument(context, "uncertainty_weight"),
+                "lethal_threshold": _float_argument(context, "lethal_threshold"),
+                "lethal_slope_degrees": _float_argument(context, "lethal_slope_degrees"),
+                "lethal_step_height": _float_argument(context, "lethal_step_height"),
             }
         ],
     )
+
+    # Odometry source. "imu_ekf" replaces the DiffDrive plugin's planar
+    # odom -> base_footprint transform with a 3-D EKF (wheel velocity + IMU
+    # attitude), so the depth camera is placed at the correct height and tilt.
+    odometry_source = LaunchConfiguration("odometry_source").perform(context)
+    if odometry_source not in ("imu_ekf", "wheel"):
+        raise ValueError("odometry_source must be 'imu_ekf' or 'wheel'")
+    generated_files = [temp_params.name]
+    with open(
+        os.path.join(tb3_sim_share, "urdf", "gz_waffle.sdf.xacro"), "r", encoding="utf-8"
+    ) as robot_file:
+        robot_text = robot_file.read()
+    ground_truth_plugin = """
+    <plugin filename="gz-sim-odometry-publisher-system"
+            name="gz::sim::systems::OdometryPublisher">
+      <odom_frame>world</odom_frame>
+      <robot_base_frame>ground_truth_base</robot_base_frame>
+      <odom_topic>/ground_truth/odom</odom_topic>
+      <tf_topic>/ground_truth/tf_unused</tf_topic>
+      <dimensions>3</dimensions>
+      <odom_publish_frequency>50</odom_publish_frequency>
+    </plugin>
+  </model>"""
+    if robot_text.count("</model>") != 1:
+        raise RuntimeError("Expected exactly one </model> in the TurtleBot SDF")
+    robot_text = robot_text.replace("</model>", ground_truth_plugin, 1)
+    # nav2_minimal_tb3_sim's SDF declares imu_link without a joint, so the IMU
+    # is a separate free-falling body: it reports identity orientation, ~0
+    # angular rate and ~0 acceleration. Attach it as the URDF does
+    # (base_link + 0.068 m, base_link = base_footprint + 0.010 m) with a
+    # negligible mass so it does not change the robot's dynamics.
+    imu_link = '<link name="imu_link">'
+    if robot_text.count(imu_link) != 1 or "imu_joint" in robot_text:
+        raise RuntimeError("Unexpected imu_link definition in the TurtleBot SDF")
+    robot_text = robot_text.replace(
+        imu_link,
+        imu_link
+        + """
+        <pose>0 0 0.078 0 0 0</pose>
+        <inertial>
+          <mass>0.001</mass>
+          <inertia>
+            <ixx>1e-7</ixx><iyy>1e-7</iyy><izz>1e-7</izz>
+            <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz>
+          </inertia>
+        </inertial>""",
+        1,
+    )
+    robot_text = robot_text.replace(
+        "  </model>",
+        """    <joint name="imu_joint" type="fixed">
+      <parent>base_link</parent>
+      <child>imu_link</child>
+    </joint>
+  </model>""",
+        1,
+    )
+    # The stock wheels use force-dependent lateral slip (slip1 = 0.035 along
+    # the axle), which makes the robot creep sideways down any slope.
+    stock_slip = "<slip1>0.035</slip1>"
+    if robot_text.count(stock_slip) != 2:
+        raise RuntimeError("Expected two wheel slip1 entries in the TurtleBot SDF")
+    robot_text = robot_text.replace(
+        stock_slip,
+        f"<slip1>{_float_argument(context, 'wheel_lateral_slip')}</slip1>",
+    )
+    odometry_nodes = []
+    if odometry_source == "imu_ekf":
+        wheel_tf = "<tf_topic>$(arg namespace)/tf</tf_topic>"
+        if wheel_tf not in robot_text:
+            raise RuntimeError("Could not find the DiffDrive tf_topic in the TurtleBot SDF")
+        robot_text = robot_text.replace(
+            wheel_tf, "<tf_topic>$(arg namespace)/wheel_odom_tf</tf_topic>"
+        )
+        odometry_nodes.append(
+            Node(
+                package="robot_localization",
+                executable="ekf_node",
+                name="ekf_filter_node",
+                output="screen",
+                parameters=[
+                    os.path.join(project_share, "config", "ekf_3d_odometry.yaml"),
+                    {"use_sim_time": True},
+                ],
+            )
+        )
+
+    if scan_filter:
+        odometry_nodes.append(
+            Node(
+                package="costmap_research_bringup",
+                executable="terrain_scan_filter.py",
+                name="terrain_scan_filter",
+                output="screen",
+                parameters=[
+                    {
+                        "use_sim_time": True,
+                        "resolution": _float_argument(context, "terrain_resolution"),
+                        "ground_tolerance": _float_argument(context, "ground_tolerance"),
+                    }
+                ],
+            )
+        )
+
+    robot_override = tempfile.NamedTemporaryFile(
+        mode="w", prefix="tb3_waffle_", suffix=".sdf.xacro", delete=False, encoding="utf-8"
+    )
+    with robot_override:
+        robot_override.write(robot_text)
+    robot_sdf = robot_override.name
+    generated_files.append(robot_sdf)
 
     nav2_simulation = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(nav2_share, "launch", "tb3_simulation_launch.py")
         ),
         launch_arguments={
+            "robot_sdf": robot_sdf,
             "params_file": temp_params.name,
             "slam": LaunchConfiguration("slam"),
             "headless": LaunchConfiguration("headless"),
@@ -172,14 +352,14 @@ def _configure_simulation(context):
             "gz_version": "8",
             "x_pose": "0.0",
             "y_pose": "0.0",
-            "z_pose": "0.12",
+            "z_pose": f"{spawn_z:.4f}",
         }.items(),
     )
 
     cleanup = RegisterEventHandler(
         OnShutdown(
             on_shutdown=[
-                OpaqueFunction(function=_remove_generated_files, args=[temp_params.name])
+                OpaqueFunction(function=_remove_generated_files, args=generated_files)
             ]
         )
     )
@@ -187,7 +367,9 @@ def _configure_simulation(context):
         gazebo_resource_path,
         gazebo,
         depth_bridge,
+        ground_truth_bridge,
         terrain_mapper,
+        *odometry_nodes,
         nav2_simulation,
         cleanup,
     ]
@@ -199,6 +381,18 @@ def generate_launch_description():
         DeclareLaunchArgument("headless", default_value="True"),
         DeclareLaunchArgument("use_rviz", default_value="False"),
         DeclareLaunchArgument("risk_enabled", default_value="True"),
+        DeclareLaunchArgument("odometry_source", default_value="imu_ekf"),
+        DeclareLaunchArgument("scan_filter", default_value="True"),
+        DeclareLaunchArgument("lidar_obstacles", default_value="False"),
+        DeclareLaunchArgument("wheel_lateral_slip", default_value="0.0"),
+        # Measured TurtleBot 3 Waffle limits on mu = 0.82 ground: climbs 10 deg,
+        # fails 15 deg (chassis approach angle about 11 deg); mounts a 1 cm
+        # step, fails 2 cm. Residual range sees about 45 % of a sharp step, so
+        # 0.02 m corresponds to about a 4.5 cm edge (the 1.5 cm limit is below
+        # what 0.10 m depth cells resolve reliably).
+        DeclareLaunchArgument("lethal_slope_degrees", default_value="11.0"),
+        DeclareLaunchArgument("lethal_step_height", default_value="0.02"),
+        DeclareLaunchArgument("ground_tolerance", default_value="0.07"),
         DeclareLaunchArgument("terrain_source", default_value="grid"),
         DeclareLaunchArgument("depth_points_topic", default_value="/terrain/depth/points"),
         DeclareLaunchArgument("sensor_frame_override", default_value="camera_link"),
@@ -208,13 +402,17 @@ def generate_launch_description():
         DeclareLaunchArgument("terrain_width_cells", default_value="80"),
         DeclareLaunchArgument("terrain_height_cells", default_value="60"),
         DeclareLaunchArgument("point_stride", default_value="8"),
+        # Map-frame height window; the Mars world spans about -0.30 to +0.53 m
+        # relative to the spawn ground, so the window must include crater floors.
+        DeclareLaunchArgument("min_elevation", default_value="-0.60"),
+        DeclareLaunchArgument("max_elevation", default_value="0.80"),
         DeclareLaunchArgument("observation_decay_seconds", default_value="5.0"),
         DeclareLaunchArgument("stale_timeout_seconds", default_value="15.0"),
         DeclareLaunchArgument("center_x", default_value="1.0"),
         DeclareLaunchArgument("center_y", default_value="0.5"),
         DeclareLaunchArgument("radius", default_value="0.75"),
         DeclareLaunchArgument("slope_degrees", default_value="28.0"),
-        DeclareLaunchArgument("slope_limit_degrees", default_value="30.0"),
+        DeclareLaunchArgument("slope_limit_degrees", default_value="11.0"),
         DeclareLaunchArgument("roughness", default_value="0.16"),
         DeclareLaunchArgument("roughness_limit", default_value="0.20"),
         DeclareLaunchArgument("step_height", default_value="0.16"),

@@ -6,11 +6,10 @@
       <collision name="terrain_collision">
         <geometry>
           <heightmap>
+            <!-- No <pos>: DART collision ignores it while Ogre2 applies it.
+                 The image spans 0-255 so both paths scale it identically. -->
             <uri>model://mars_terrain/materials/textures/mars_heightmap.png</uri>
-            <size>18 18 1.2</size>
-            <!-- Keep the vertical offset inside the heightfield geometry so
-                 Ogre2 rendering and physics use identical coordinates. -->
-            <pos>0 0 -0.5</pos>
+            <size>18 18 0.8226</size>
             <sampling>2</sampling>
           </heightmap>
         </geometry>
@@ -34,8 +33,7 @@
         <geometry>
           <heightmap>
             <uri>model://mars_terrain/materials/textures/mars_heightmap.png</uri>
-            <size>18 18 1.2</size>
-            <pos>0 0 -0.5</pos>
+            <size>18 18 0.8226</size>
             <sampling>2</sampling>
             <use_terrain_paging>false</use_terrain_paging>
             <texture>

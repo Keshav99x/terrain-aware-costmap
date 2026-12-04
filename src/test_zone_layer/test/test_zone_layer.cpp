@@ -250,4 +250,53 @@ TEST(TerrainGridModel, PrunesExpiredTerrainMemory)
   EXPECT_EQ(model.cellCount(), 0U);
 }
 
+TEST(TerrainGridModel, ResidualRangeIgnoresUniformSlopeButSeesSteps)
+{
+  TerrainGridModel::Config config;
+  config.resolution = 0.1;
+  TerrainGridModel sloped(config);
+  sloped.update(
+    makePlane(config.resolution, std::tan(20.0 * std::acos(-1.0) / 180.0), 0.0, 0.0), 1.0);
+  const auto slope = sloped.describeWorld(0.05, 0.05, 1.0);
+  ASSERT_TRUE(slope.has_value());
+  EXPECT_GT(slope->step_height, 0.07);
+  EXPECT_NEAR(slope->residual_range, 0.0, 1e-6);
+
+  TerrainGridModel stepped(config);
+  auto points = makePlane(config.resolution, 0.0, 0.0, 0.0);
+  for (auto & point : points) {
+    if (point.x > 0.1) {
+      point.z += 0.10;
+    }
+  }
+  stepped.update(points, 1.0);
+  const auto step = stepped.describeWorld(0.05, 0.05, 1.0);
+  ASSERT_TRUE(step.has_value());
+  // The 3x3 plane fit absorbs part of a sharp edge: a 0.10 m step at the
+  // neighbourhood border yields about 0.045 m of residual range.
+  EXPECT_NEAR(step->residual_range, 0.0447, 0.002);
+}
+
+TEST(TerrainGridModel, CapabilityLimitsMakeCellsLethal)
+{
+  TerrainGridModel::Config config;
+  config.resolution = 0.1;
+  const auto steep = makePlane(
+    config.resolution, std::tan(25.0 * std::acos(-1.0) / 180.0), 0.0, 0.0);
+
+  TerrainGridModel unlimited(config);
+  unlimited.update(steep, 1.0);
+  const auto soft = unlimited.describeWorld(0.05, 0.05, 1.0);
+  ASSERT_TRUE(soft.has_value());
+  EXPECT_LT(soft->risk, 0.9);
+
+  config.lethal_slope_degrees = 20.0;
+  TerrainGridModel limited(config);
+  limited.update(steep, 1.0);
+  const auto hard = limited.describeWorld(0.05, 0.05, 1.0);
+  ASSERT_TRUE(hard.has_value());
+  EXPECT_DOUBLE_EQ(hard->risk, 1.0);
+  EXPECT_EQ(TerrainRiskLayer::riskToCost(hard->risk, 0.9), nav2_costmap_2d::LETHAL_OBSTACLE);
+}
+
 }  // namespace test_zone_layer

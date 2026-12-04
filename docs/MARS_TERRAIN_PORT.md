@@ -16,7 +16,8 @@ owned by this project from a deterministic numeric seed.
 
 Generated files include:
 
-- a 513 by 513 8-bit Gazebo-safe heightfield with approximately 4.7 mm vertical resolution;
+- a 513 by 513 8-bit heightfield that spans the full 0-255 range (about 3.2 mm
+  vertical resolution over the 0.82 m relief);
 - a 1024 by 1024 diffuse texture;
 - a 1024 by 1024 normal map;
 - a low-poly rock OBJ with per-vertex normals; and
@@ -49,14 +50,33 @@ The launch adds the installed model directory to `GZ_SIM_RESOURCE_PATH`, starts
 the world, places the robot at the centre of the landing zone, bridges the depth
 cloud, starts the elevation mapper, and inserts `TerrainRiskLayer` into Nav2.
 
-## Verified behaviour
+## Heightfield alignment (fixed 4 December 2026)
 
-The final runtime check observed 76,800 depth points, 1,834 accepted points,
-337 stored cells, 308 published descriptor cells, maximum slope 63.45 degrees,
-0.041 m roughness, 0.289 m step height, and 0.688 maximum risk. The Nav2 planner
-was active. Two Gazebo world-pose samples remained identical at approximately
-`x=-0.000002 m`, `y=0.0 m`, `z=0.147113 m`, confirming that the corrected origin spawn did not
-slide on the terrain.
+Gazebo Harmonic's DART collision heightfield ignores the SDF `<pos>` element
+and scales pixel values by the brightest pixel in the image, while Ogre2
+rendering applies `<pos>` and scales by 255. The earlier model used
+`<pos>0 0 -0.5</pos>` and an image spanning only pixels 43-218. The rover
+therefore spawned about 0.46 m inside the collision surface and appeared about
+14 cm above the rendered surface. The earlier "resting at z=0.147 m" result was
+this artefact, not true contact.
+
+The generator now writes a full-range image, sets the heightmap `<size>` z to
+the real relief (0.8226 m), and uses no `<pos>`. The terrain occupies world
+z from 0 to 0.8226 m. The rock field is shifted up by the same offset
+(`world_z_offset_metres` in `terrain_metadata.json`), and the launch file reads
+`spawn_z_metres` (ground at origin + 0.02 m) instead of a hard-coded height.
+
+## Verified behaviour (4 December 2026)
+
+- The rover settles at z = 0.3068 m, equal to ground at origin (0.2968 m) plus
+  the TurtleBot's 0.010 m wheel offset.
+- While driving under Nav2 goals, wheel-to-ground gap stayed within 1 mm with
+  roll about 3 deg. A separate scripted drive of more than 8 m across crater
+  rims stayed within 1 cm with roll and pitch up to 11 deg.
+- With the wider mapper height window (-0.60 to 0.80 m), the mapper accepted
+  3,850-6,190 of 76,800 points per frame and stored up to about 3,700 cells.
+- Known limitation: small, fast objects rolling on steep slopes can still
+  tunnel through DART's heightfield (3 of 12 test spheres dropped from 1.2 m).
 
 ## Scope limitation
 

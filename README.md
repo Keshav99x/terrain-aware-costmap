@@ -43,14 +43,17 @@ without modification.
 4. **Risk fusion.**
 
    ```text
-   geometry = (0.45·slope/30° + 0.35·roughness/0.20 m + 0.20·step/0.20 m)   each term clamped to [0, 1]
+   geometry = (0.45·slope/11° + 0.35·roughness/0.20 m + 0.20·step/0.20 m)   each term clamped to [0, 1]
    risk     = 0.75·geometry + 0.25·(1 − confidence)
+   risk     = 1.0 (lethal) if slope > 11° or plane-fit residual range > 0.02 m
    ```
 
    Low confidence raises risk, so poorly observed ground is treated with caution.
+   The hard limits come from measured TurtleBot 3 climbing trials in Gazebo
+   (passes 10° and 1 cm steps, fails 15° and 2 cm steps).
 5. **Nav2 integration** (`TerrainRiskLayer`). A robot-centred 80×60 risk grid is
-   published as an `OccupancyGrid` and merged into the global costmap *before*
-   the inflation layer. Risk maps to cost 0–252; risk ≥ 0.90 becomes lethal
+   published as an `OccupancyGrid` and merged into both the global and local
+   costmaps *before* the inflation layer (transformed into each costmap's frame). Risk maps to cost 0–252; risk ≥ 0.90 becomes lethal
    (254). Existing higher costs are never lowered, and grids older than 2 s are
    ignored.
 
@@ -186,6 +189,19 @@ python3 tools/summarize_planning_benchmarks.py \
 The benchmark calls Nav2's `ComputePathToPose` action and records success,
 planning time, path length, and terrain risk integrated along the path.
 
+### Closed-loop navigation trials
+
+```bash
+tools/run_nav_trial.bash output/bags/trial -3.0 0.5 120        # headless goal + MCAP bag
+python3 tools/analyze_nav_bag.py output/bags/trial -3.0 0.5    # slip, drift, SLAM jumps, phantom walls
+python3 tools/plot_nav_runs.py output/paths.png -3.0 0.5 run=output/bags/trial
+```
+
+The bag includes `/ground_truth/odom`, so every metric is checked against the
+simulator's true pose. Useful launch arguments: `odometry_source:=imu_ekf|wheel`,
+`scan_filter:=True|False`, `lidar_obstacles:=True|False`,
+`lethal_slope_degrees`, `lethal_step_height`, `wheel_lateral_slip`.
+
 ### Regenerate the Mars world
 
 ```bash
@@ -206,6 +222,17 @@ are included.
 | `test_zone_simulation.launch.py` | Adds `TestZoneLayer`, a configurable virtual lethal circle |
 | `terrain_risk_simulation.launch.py` | Full live terrain-risk pipeline in the Mars-like world |
 
+### Uneven-terrain odometry and sensing
+
+- **3-D odometry:** a `robot_localization` EKF fuses wheel velocity with IMU
+  roll and pitch, so the camera is placed correctly on slopes (height error
+  about 1 cm vs ground truth). The stock TurtleBot simulation IMU is detached
+  from the robot; the launch fixes that and removes the wheels' lateral slip.
+- **No lidar walls from the ground:** `terrain_scan_filter.py` removes lidar
+  returns that land on the mapped surface, and the costmaps rely on the
+  terrain layer instead of the planar lidar by default (`lidar_obstacles:=False`).
+- **Ground truth:** `/ground_truth/odom` gives the true robot pose for evaluation.
+
 ## Limitations
 
 - Risk is purely geometric: no soil type, wheel slip, or sinkage model.
@@ -214,6 +241,8 @@ are included.
 - Earth gravity is used because the stock TurtleBot 3 is tuned for it.
 - SLAM Toolbox is used unmodified. Adaptation happens in the elevation memory,
   confidence model, and costmap fusion, not inside SLAM.
+- SLAM Toolbox's map→odom correction can still jump by up to about 1 m on
+  rough terrain (planar lidar on hills).
 - Gazebo labels the depth cloud `camera_depth_frame`, but its data follows the
   `camera_link` convention; the launch sets `sensor_frame_override:=camera_link`.
 

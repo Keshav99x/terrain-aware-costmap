@@ -26,6 +26,9 @@ struct TerrainDescriptor
   double slope_degrees{0.0};
   double roughness{0.0};
   double step_height{0.0};
+  // Max minus min distance of neighbourhood heights from the fitted plane
+  // (TMPU-style). Unlike step_height it is not inflated by a uniform slope.
+  double residual_range{0.0};
   double confidence{0.0};
   double age_seconds{0.0};
   double risk{0.0};
@@ -51,6 +54,10 @@ public:
     double roughness_weight{0.35};
     double step_weight{0.20};
     double uncertainty_weight{0.25};
+    // Hard robot capability limits. A cell that exceeds either is assigned
+    // risk 1.0 (lethal) regardless of the weighted score. Values <= 0 disable.
+    double lethal_slope_degrees{0.0};
+    double lethal_step_height{0.0};
   };
 
   explicit TerrainGridModel(const Config & config);
