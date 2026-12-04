@@ -119,6 +119,13 @@ def _configure_simulation(context):
     ) as slam_file:
         slam_params = yaml.safe_load(slam_file)
     slam_params["slam_toolbox"]["ros__parameters"]["scan_topic"] = scan_topic
+    # SLAM Toolbox stamps map->odom at (last scan + transform_timeout). With
+    # the 5 Hz lidar the stock 0.2 s covers exactly one scan period, so any
+    # scan latency leaves map->odom in the past and Nav2 aborts goals with
+    # "extrapolation into the future" (AMCL future-dates by 1.0 s by default).
+    slam_params["slam_toolbox"]["ros__parameters"]["transform_timeout"] = _float_argument(
+        context, "slam_transform_timeout"
+    )
     params["slam_toolbox"] = slam_params["slam_toolbox"]
 
     temp_params = tempfile.NamedTemporaryFile(
@@ -193,6 +200,7 @@ def _configure_simulation(context):
         parameters=[
             {
                 "use_sim_time": True,
+                "global_frame": LaunchConfiguration("terrain_frame").perform(context),
                 "input_topic": depth_points_topic,
                 "sensor_frame_override": LaunchConfiguration(
                     "sensor_frame_override"
@@ -320,6 +328,7 @@ def _configure_simulation(context):
                 parameters=[
                     {
                         "use_sim_time": True,
+                        "map_frame": LaunchConfiguration("terrain_frame").perform(context),
                         "resolution": _float_argument(context, "terrain_resolution"),
                         "ground_tolerance": _float_argument(context, "ground_tolerance"),
                     }
@@ -394,6 +403,12 @@ def generate_launch_description():
         DeclareLaunchArgument("lethal_step_height", default_value="0.02"),
         DeclareLaunchArgument("ground_tolerance", default_value="0.07"),
         DeclareLaunchArgument("terrain_source", default_value="grid"),
+        # Frame the elevation memory is stored in. "map" follows SLAM Toolbox,
+        # so every map->odom correction shifts new depth points against old
+        # ones and creates false steps; "odom" (3-D EKF) is continuous and
+        # only drifts slowly over the 15 s memory.
+        DeclareLaunchArgument("terrain_frame", default_value="odom"),
+        DeclareLaunchArgument("slam_transform_timeout", default_value="0.5"),
         DeclareLaunchArgument("depth_points_topic", default_value="/terrain/depth/points"),
         DeclareLaunchArgument("sensor_frame_override", default_value="camera_link"),
         DeclareLaunchArgument("risk_grid_topic", default_value="/terrain/risk_grid"),

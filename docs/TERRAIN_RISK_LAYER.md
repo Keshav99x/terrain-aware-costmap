@@ -146,6 +146,36 @@ Remaining issue: SLAM Toolbox's map -> odom correction still jumps up to about
 1.1 m on this terrain, which is what looks like sideways teleporting in RViz.
 That is a SLAM localization problem (the adaptive SLAM work in `project.md`).
 
+## Stuck-rover fixes (4 December 2026, evening)
+
+With the GUI running, Nav2 goals were aborted within about a second, or the
+rover sat in place cycling through recoveries. Two separate causes were found
+and fixed (both are launch arguments):
+
+| Problem | Evidence | Fix |
+|---|---|---|
+| map -> odom stamped in the past. SLAM Toolbox stamps it at (last scan + `transform_timeout`); with the 5 Hz lidar the stock 0.2 s covers exactly one scan period, so any scan latency leaves the transform behind the clock | User GUI run: 7 of 8 goals aborted with "extrapolation into the future ... [map] to [odom]" / "Unable to transform goal pose into costmap frame". Headless probe: the stamp was in the past 25.5 % of the time even when idle | `slam_transform_timeout:=0.5` (default). Stamp now always ahead of the clock (minimum margin 167 ms while driving, 7,000 samples). AMCL future-dates by 1.0 s by default. |
+| Terrain memory corrupted by SLAM jumps. The elevation memory was stored in `map`, so each map -> odom correction (SLAM pose was 0.5 m / 24 deg off ground truth) laid new depth points over old ones in a different place, creating false steps and slopes, which the capability limits made lethal | 122 of 125 lethal cells were on terrain truly under 11 deg; mapped height error vs the true heightmap 5.8 cm median, 25 cm p90; controller "Optimizer fail to compute path" 132 times; spin and backup "Collision Ahead" | `terrain_frame:=odom` (default): the mapper and scan filter work in the continuous 3-D EKF frame; the risk layer transforms the grid into each costmap's frame. |
+
+Same four goals, headless, one run per configuration:
+
+| | map frame, 0.2 s (old) | odom frame, 0.2 s | odom frame, 0.5 s (new defaults) |
+|---|---|---|---|
+| Goals succeeded | 3 / 4 | 3 / 4 | **4 / 4** |
+| "Optimizer fail to compute path" | 132 | 26 | 49 |
+| "Controller patience exceeded" | 20 | 4 | 7 |
+| Mapped height error, median / p90 | 5.8 / 25 cm | 1.4 / 3.9 cm | 0.7 / 2.1 cm |
+| Lethal cells within 1 m of the robot | 58 % | 14 % | 2 % |
+| map -> odom stamp in the past (idle) | 25.5 % | not measured | 0 % |
+
+Caveats: one run per configuration (simulation timing varies); the TF race
+could not be triggered headless (it needs the GUI/RViz load), so its fix is
+verified by the stamp margin, not by a GUI goal count. Remaining false
+lethal cells are mostly 3-5 m away (depth noise at range). SLAM itself is
+unchanged and still has metre-scale map -> odom errors, which now only
+affects where the global plan and goal are placed in the map, not the
+terrain geometry.
+
 Note: the Gazebo world is the generator's terrain mirrored in y. A feature
 the generator places at (x, y) appears in the world at (x, -y); for example
 the large crater is at world (-4.2, 2.8).
