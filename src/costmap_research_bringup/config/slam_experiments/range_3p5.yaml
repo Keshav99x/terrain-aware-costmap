@@ -1,0 +1,4 @@
+# Limit lidar range to 3.5 m (real LDS-01 range; sim lidar sees 20 m and far hills).
+slam_toolbox:
+  ros__parameters:
+    max_laser_range: 3.5

@@ -1,0 +1,4 @@
+# Shrink the correlation search window from 0.5 m to 0.2 m, limiting one correction.
+slam_toolbox:
+  ros__parameters:
+    correlation_search_space_dimension: 0.2

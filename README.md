@@ -202,7 +202,10 @@ simulator's true pose. Useful launch arguments: `odometry_source:=imu_ekf|wheel`
 `scan_filter:=True|False`, `lidar_obstacles:=True|False`,
 `lethal_slope_degrees`, `lethal_step_height`, `wheel_lateral_slip`,
 `terrain_frame:=odom|map` (frame of the elevation memory), and
-`slam_transform_timeout` (how far SLAM future-dates map -> odom).
+`slam_transform_timeout` (how far SLAM future-dates map -> odom), and
+`slam_params_file:=default|stock|<yaml>` (SLAM Toolbox overrides; see
+`results/slam_jump_phase0.md`). SLAM accuracy trials:
+`tools/run_slam_trial.bash` and `tools/slam_ate.py`.
 
 ### Regenerate the Mars world
 

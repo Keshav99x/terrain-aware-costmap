@@ -1,0 +1,4 @@
+# Require a better scan-match response before linking (stock 0.1).
+slam_toolbox:
+  ros__parameters:
+    link_match_minimum_response_fine: 0.3

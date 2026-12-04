@@ -126,6 +126,18 @@ def _configure_simulation(context):
     slam_params["slam_toolbox"]["ros__parameters"]["transform_timeout"] = _float_argument(
         context, "slam_transform_timeout"
     )
+    # SLAM Toolbox overrides: a YAML file with slam_toolbox: ros__parameters:
+    # {...}, merged over the stock values. Default: config/
+    # slam_toolbox_terrain.yaml; "stock" uses the unmodified parameters.
+    slam_overrides = LaunchConfiguration("slam_params_file").perform(context)
+    if slam_overrides == "default":
+        slam_overrides = os.path.join(project_share, "config", "slam_toolbox_terrain.yaml")
+    if slam_overrides and slam_overrides != "stock":
+        with open(slam_overrides, "r", encoding="utf-8") as override_file:
+            override = yaml.safe_load(override_file) or {}
+        slam_params["slam_toolbox"]["ros__parameters"].update(
+            override.get("slam_toolbox", {}).get("ros__parameters", {})
+        )
     params["slam_toolbox"] = slam_params["slam_toolbox"]
 
     temp_params = tempfile.NamedTemporaryFile(
@@ -409,6 +421,7 @@ def generate_launch_description():
         # only drifts slowly over the 15 s memory.
         DeclareLaunchArgument("terrain_frame", default_value="odom"),
         DeclareLaunchArgument("slam_transform_timeout", default_value="0.5"),
+        DeclareLaunchArgument("slam_params_file", default_value="default"),
         DeclareLaunchArgument("depth_points_topic", default_value="/terrain/depth/points"),
         DeclareLaunchArgument("sensor_frame_override", default_value="camera_link"),
         DeclareLaunchArgument("risk_grid_topic", default_value="/terrain/risk_grid"),

@@ -1,0 +1,4 @@
+# Disable loop closure (stock true).
+slam_toolbox:
+  ros__parameters:
+    do_loop_closing: false
