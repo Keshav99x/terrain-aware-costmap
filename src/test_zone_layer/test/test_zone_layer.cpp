@@ -123,6 +123,18 @@ TEST(TerrainRiskLayer, ConvertsSevereRiskToLethalCost)
   EXPECT_EQ(TerrainRiskLayer::riskToCost(0.50, 0.90), 126);
 }
 
+TEST(TerrainRiskLayer, UnknownCellCostIsOptional)
+{
+  unsigned char cost = 0;
+  EXPECT_FALSE(TerrainRiskLayer::gridCellCost(-1, 0.90, -1, cost));
+  ASSERT_TRUE(TerrainRiskLayer::gridCellCost(-1, 0.90, 120, cost));
+  EXPECT_EQ(cost, 120);
+  ASSERT_TRUE(TerrainRiskLayer::gridCellCost(-1, 0.90, 400, cost));
+  EXPECT_EQ(cost, 252);  // never lethal
+  ASSERT_TRUE(TerrainRiskLayer::gridCellCost(50, 0.90, 120, cost));
+  EXPECT_EQ(cost, 126);  // known cells unchanged
+}
+
 TEST(TerrainRiskLayer, CanBeCreatedThroughPluginlib)
 {
   pluginlib::ClassLoader<nav2_costmap_2d::Layer> loader(
@@ -275,6 +287,44 @@ TEST(TerrainGridModel, ResidualRangeIgnoresUniformSlopeButSeesSteps)
   // The 3x3 plane fit absorbs part of a sharp edge: a 0.10 m step at the
   // neighbourhood border yields about 0.045 m of residual range.
   EXPECT_NEAR(step->residual_range, 0.0447, 0.002);
+}
+
+TEST(TerrainGridModel, StepLimitNeedsEnoughSamplesButSlopeLimitDoesNot)
+{
+  TerrainGridModel::Config config;
+  config.resolution = 0.1;
+  config.lethal_step_min_samples = 1000000;
+
+  config.lethal_slope_degrees = 20.0;
+  const auto steep = makePlane(
+    config.resolution, std::tan(25.0 * std::acos(-1.0) / 180.0), 0.0, 0.0);
+  TerrainGridModel sloped(config);
+  sloped.update(steep, 1.0);
+  const auto slope_cell = sloped.describeWorld(0.05, 0.05, 1.0);
+  ASSERT_TRUE(slope_cell.has_value());
+  EXPECT_DOUBLE_EQ(slope_cell->risk, 1.0);  // slope limit is not gated
+
+  config.lethal_slope_degrees = 0.0;
+  config.lethal_step_height = 0.02;
+  auto points = makePlane(config.resolution, 0.0, 0.0, 0.0);
+  for (auto & point : points) {
+    if (point.x > 0.1) {
+      point.z += 0.10;
+    }
+  }
+  TerrainGridModel sparse(config);
+  sparse.update(points, 1.0);
+  const auto weak = sparse.describeWorld(0.05, 0.05, 1.0);
+  ASSERT_TRUE(weak.has_value());
+  EXPECT_GT(weak->residual_range, 0.02);
+  EXPECT_LT(weak->risk, 1.0);  // too few samples for the step limit
+
+  config.lethal_step_min_samples = 1;
+  TerrainGridModel dense(config);
+  dense.update(points, 1.0);
+  const auto strong = dense.describeWorld(0.05, 0.05, 1.0);
+  ASSERT_TRUE(strong.has_value());
+  EXPECT_DOUBLE_EQ(strong->risk, 1.0);
 }
 
 TEST(TerrainGridModel, CapabilityLimitsMakeCellsLethal)

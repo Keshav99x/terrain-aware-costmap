@@ -52,6 +52,12 @@ public:
 
   static unsigned char riskToCost(double risk, double lethal_threshold);
 
+  // Cost for one risk-grid cell. Known cells (occupancy 0-100) map through
+  // riskToCost. Unknown cells (occupancy < 0) get unknown_cost when it is in
+  // [0, 252], or are skipped (returns false) when unknown_cost < 0.
+  static bool gridCellCost(
+    int occupancy, double lethal_threshold, int unknown_cost, unsigned char & cost);
+
 protected:
   void onInitialize() override;
 
@@ -80,6 +86,9 @@ protected:
   double radius_{0.75};
   double risk_score_{0.0};
   double lethal_threshold_{0.90};
+  // Cost for unobserved cells inside the risk-grid window; -1 leaves them
+  // to the costmap's own unknown handling.
+  int unknown_cost_{-1};
   double grid_timeout_seconds_{2.0};
   unsigned char risk_cost_{nav2_costmap_2d::FREE_SPACE};
   std::string input_mode_{"static"};

@@ -176,6 +176,18 @@ unchanged and still has metre-scale map -> odom errors, which now only
 affects where the global plan and goal are placed in the map, not the
 terrain geometry.
 
+## False lethal cells (5 December 2026)
+
+Scored against the true heightmap and rocks (`tools/lethal_accuracy.py`),
+about 9 % of safe ground was marked lethal far from any real hazard. 91 % of
+those cells came from the step (residual range) limit on sparse cells
+(median 88 depth samples). The step limit now needs at least
+`lethal_step_min_samples` (100) samples and is 0.03 m (about a 6.7 cm sharp
+edge); the slope limit is not gated, because gating it removed real
+hazards. Result: clearly wrong lethal cells about 5 % of safe ground, hazard
+recall about 90 %, far fewer controller failures. Details and the memory /
+unknown-cost retests: `results/false_lethal_phase0.md`.
+
 Note: the Gazebo world is the generator's terrain mirrored in y. A feature
 the generator places at (x, y) appears in the world at (x, -y); for example
 the large crater is at world (-4.2, 2.8).

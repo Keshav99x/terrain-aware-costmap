@@ -267,7 +267,8 @@ std::optional<TerrainDescriptor> TerrainGridModel::describeKey(
   const bool exceeds_slope =
     config_.lethal_slope_degrees > 0.0 && slope_degrees > config_.lethal_slope_degrees;
   const bool exceeds_step =
-    config_.lethal_step_height > 0.0 && residual_range > config_.lethal_step_height;
+    config_.lethal_step_height > 0.0 && residual_range > config_.lethal_step_height &&
+    total_samples >= config_.lethal_step_min_samples;
   if (exceeds_slope || exceeds_step) {
     risk = 1.0;
   }

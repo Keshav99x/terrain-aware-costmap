@@ -105,6 +105,8 @@ private:
     config.uncertainty_weight = declare_parameter<double>("uncertainty_weight", 0.25);
     config.lethal_slope_degrees = declare_parameter<double>("lethal_slope_degrees", 0.0);
     config.lethal_step_height = declare_parameter<double>("lethal_step_height", 0.0);
+    config.lethal_step_min_samples = static_cast<std::size_t>(std::max<int64_t>(
+      0, declare_parameter<int64_t>("lethal_step_min_samples", 0)));
     model_config_ = config;
     return config;
   }
@@ -267,7 +269,7 @@ private:
     cloud.width = static_cast<std::uint32_t>(descriptors.size());
     sensor_msgs::PointCloud2Modifier modifier(cloud);
     modifier.setPointCloud2Fields(
-      9,
+      11,
       "x", 1, sensor_msgs::msg::PointField::FLOAT32,
       "y", 1, sensor_msgs::msg::PointField::FLOAT32,
       "z", 1, sensor_msgs::msg::PointField::FLOAT32,
@@ -276,7 +278,9 @@ private:
       "step_height", 1, sensor_msgs::msg::PointField::FLOAT32,
       "confidence", 1, sensor_msgs::msg::PointField::FLOAT32,
       "risk", 1, sensor_msgs::msg::PointField::FLOAT32,
-      "age", 1, sensor_msgs::msg::PointField::FLOAT32);
+      "age", 1, sensor_msgs::msg::PointField::FLOAT32,
+      "residual_range", 1, sensor_msgs::msg::PointField::FLOAT32,
+      "samples", 1, sensor_msgs::msg::PointField::FLOAT32);
     modifier.resize(descriptors.size());
 
     sensor_msgs::PointCloud2Iterator<float> x(cloud, "x");
@@ -288,6 +292,8 @@ private:
     sensor_msgs::PointCloud2Iterator<float> confidence(cloud, "confidence");
     sensor_msgs::PointCloud2Iterator<float> risk(cloud, "risk");
     sensor_msgs::PointCloud2Iterator<float> age(cloud, "age");
+    sensor_msgs::PointCloud2Iterator<float> residual_range(cloud, "residual_range");
+    sensor_msgs::PointCloud2Iterator<float> samples(cloud, "samples");
     for (const auto & descriptor : descriptors) {
       *x = static_cast<float>(descriptor.x);
       *y = static_cast<float>(descriptor.y);
@@ -298,6 +304,8 @@ private:
       *confidence = static_cast<float>(descriptor.confidence);
       *risk = static_cast<float>(descriptor.risk);
       *age = static_cast<float>(descriptor.age_seconds);
+      *residual_range = static_cast<float>(descriptor.residual_range);
+      *samples = static_cast<float>(descriptor.sample_count);
       ++x;
       ++y;
       ++z;
@@ -307,6 +315,8 @@ private:
       ++confidence;
       ++risk;
       ++age;
+      ++residual_range;
+      ++samples;
     }
     cloud.is_dense = true;
     elevation_publisher_->publish(cloud);

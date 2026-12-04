@@ -44,10 +44,12 @@ def _configure_simulation(context):
         params = yaml.safe_load(params_file)
 
     global_params = params["global_costmap"]["global_costmap"]["ros__parameters"]
+    # SLAM publishes map only after its first processed scan; on a loaded
+    # machine that took over 10 s and Nav2 aborted bringup (5 Dec).
     params["local_costmap"]["local_costmap"]["ros__parameters"][
         "initial_transform_timeout"
-    ] = 10.0
-    global_params["initial_transform_timeout"] = 10.0
+    ] = 30.0
+    global_params["initial_transform_timeout"] = 30.0
     local_params = params["local_costmap"]["local_costmap"]["ros__parameters"]
     terrain_layer = {
         "plugin": "test_zone_layer::TerrainRiskLayer",
@@ -97,6 +99,14 @@ def _configure_simulation(context):
     local_params["plugins"] = local_plugins
     global_params["terrain_risk_layer"] = dict(terrain_layer)
     local_params["terrain_risk_layer"] = dict(terrain_layer)
+    # Cost for unobserved cells inside the terrain window (-1 = off). NavFn
+    # already gives unknown cells its highest passable cost (253) in the
+    # global costmap; the local costmap does not track unknown space, so
+    # without this the controller treats unseen ground as free.
+    global_params["terrain_risk_layer"]["unknown_cost"] = int(
+        LaunchConfiguration("unknown_cost_global").perform(context))
+    local_params["terrain_risk_layer"]["unknown_cost"] = int(
+        LaunchConfiguration("unknown_cost_local").perform(context))
 
     # Lidar ground-return filtering: costmaps and SLAM read the filtered scan.
     scan_filter = LaunchConfiguration("scan_filter").perform(context).lower() in (
@@ -240,6 +250,9 @@ def _configure_simulation(context):
                 "lethal_threshold": _float_argument(context, "lethal_threshold"),
                 "lethal_slope_degrees": _float_argument(context, "lethal_slope_degrees"),
                 "lethal_step_height": _float_argument(context, "lethal_step_height"),
+                "lethal_step_min_samples": int(
+                    LaunchConfiguration("lethal_step_min_samples").perform(context)),
+                "max_sensor_range": _float_argument(context, "max_sensor_range"),
             }
         ],
     )
@@ -409,10 +422,15 @@ def generate_launch_description():
         # Measured TurtleBot 3 Waffle limits on mu = 0.82 ground: climbs 10 deg,
         # fails 15 deg (chassis approach angle about 11 deg); mounts a 1 cm
         # step, fails 2 cm. Residual range sees about 45 % of a sharp step, so
-        # 0.02 m corresponds to about a 4.5 cm edge (the 1.5 cm limit is below
-        # what 0.10 m depth cells resolve reliably).
+        # 0.03 m corresponds to about a 6.7 cm edge (the 1.5 cm limit is below
+        # what 0.10 m depth cells resolve reliably). On sparse cells (< 100
+        # depth samples) the step residual is mostly noise: 91 % of clearly
+        # false lethal cells came from it, so the step limit needs 100 samples
+        # (5 Dec: false lethal on safe ground 9.1 % -> about 5 %, recall kept).
         DeclareLaunchArgument("lethal_slope_degrees", default_value="11.0"),
-        DeclareLaunchArgument("lethal_step_height", default_value="0.02"),
+        DeclareLaunchArgument("lethal_step_height", default_value="0.03"),
+        DeclareLaunchArgument("lethal_step_min_samples", default_value="100"),
+        DeclareLaunchArgument("max_sensor_range", default_value="5.0"),
         DeclareLaunchArgument("ground_tolerance", default_value="0.07"),
         DeclareLaunchArgument("terrain_source", default_value="grid"),
         # Frame the elevation memory is stored in. "map" follows SLAM Toolbox,
@@ -422,6 +440,8 @@ def generate_launch_description():
         DeclareLaunchArgument("terrain_frame", default_value="odom"),
         DeclareLaunchArgument("slam_transform_timeout", default_value="0.5"),
         DeclareLaunchArgument("slam_params_file", default_value="default"),
+        DeclareLaunchArgument("unknown_cost_local", default_value="-1"),
+        DeclareLaunchArgument("unknown_cost_global", default_value="-1"),
         DeclareLaunchArgument("depth_points_topic", default_value="/terrain/depth/points"),
         DeclareLaunchArgument("sensor_frame_override", default_value="camera_link"),
         DeclareLaunchArgument("risk_grid_topic", default_value="/terrain/risk_grid"),

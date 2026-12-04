@@ -84,6 +84,20 @@ unsigned char TerrainRiskLayer::riskToCost(double risk, double lethal_threshold)
   return static_cast<unsigned char>(std::lround(bounded_risk * 252.0));
 }
 
+bool TerrainRiskLayer::gridCellCost(
+  int occupancy, double lethal_threshold, int unknown_cost, unsigned char & cost)
+{
+  if (occupancy < 0) {
+    if (unknown_cost < 0) {
+      return false;
+    }
+    cost = static_cast<unsigned char>(std::min(unknown_cost, 252));
+    return true;
+  }
+  cost = riskToCost(static_cast<double>(occupancy) / 100.0, lethal_threshold);
+  return true;
+}
+
 void TerrainRiskLayer::onInitialize()
 {
   const auto node = node_.lock();
@@ -125,6 +139,8 @@ void TerrainRiskLayer::onInitialize()
     nav2_util::declare_or_get_parameter(node, name_ + ".uncertainty_weight", 0.25);
   lethal_threshold_ =
     nav2_util::declare_or_get_parameter(node, name_ + ".lethal_threshold", 0.90);
+  unknown_cost_ =
+    nav2_util::declare_or_get_parameter(node, name_ + ".unknown_cost", -1);
 
   if (input_mode_ != "static" && input_mode_ != "grid") {
     throw std::invalid_argument("TerrainRiskLayer input_mode must be 'static' or 'grid'");
@@ -344,8 +360,8 @@ void TerrainRiskLayer::updateGridCosts(
   for (std::uint32_t row = 0; row < grid.info.height; ++row) {
     for (std::uint32_t column = 0; column < grid.info.width; ++column) {
       const auto grid_index = static_cast<std::size_t>(row) * grid.info.width + column;
-      const auto occupancy = grid.data[grid_index];
-      if (occupancy < 0) {
+      unsigned char terrain_cost;
+      if (!gridCellCost(grid.data[grid_index], lethal_threshold_, unknown_cost_, terrain_cost)) {
         continue;
       }
       double world_x;
@@ -366,8 +382,6 @@ void TerrainRiskLayer::updateGridCosts(
       {
         continue;
       }
-      const auto terrain_cost = riskToCost(
-        static_cast<double>(occupancy) / 100.0, lethal_threshold_);
       const auto old_cost = master_grid.getCost(map_x, map_y);
       if (old_cost == nav2_costmap_2d::NO_INFORMATION || old_cost < terrain_cost) {
         master_grid.setCost(map_x, map_y, terrain_cost);

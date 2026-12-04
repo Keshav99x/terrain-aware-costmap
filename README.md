@@ -200,7 +200,8 @@ python3 tools/plot_nav_runs.py output/paths.png -3.0 0.5 run=output/bags/trial
 The bag includes `/ground_truth/odom`, so every metric is checked against the
 simulator's true pose. Useful launch arguments: `odometry_source:=imu_ekf|wheel`,
 `scan_filter:=True|False`, `lidar_obstacles:=True|False`,
-`lethal_slope_degrees`, `lethal_step_height`, `wheel_lateral_slip`,
+`lethal_slope_degrees`, `lethal_step_height`, `lethal_step_min_samples`,
+`wheel_lateral_slip`, `unknown_cost_local`, `stale_timeout_seconds`,
 `terrain_frame:=odom|map` (frame of the elevation memory), and
 `slam_transform_timeout` (how far SLAM future-dates map -> odom), and
 `slam_params_file:=default|stock|<yaml>` (SLAM Toolbox overrides; see

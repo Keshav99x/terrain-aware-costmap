@@ -16,17 +16,26 @@ rm -rf "$OUT"; mkdir -p "$(dirname "$OUT")"
 LOG="$OUT.launch.log"
 setsid ros2 launch costmap_research_bringup terrain_risk_simulation.launch.py headless:=True use_rviz:=False "$@" > "$LOG" 2>&1 &
 LPID=$!
+ACTIVE=0
 for i in $(seq 1 90); do
   sleep 2
-  grep -q "lifecycle_manager_navigation.*Managed nodes are active" "$LOG" && break
+  if grep -q "lifecycle_manager_navigation.*Managed nodes are active" "$LOG"; then ACTIVE=1; break; fi
+  grep -q "Failed to bring up all requested nodes" "$LOG" && break
 done
+if [ "$ACTIVE" != 1 ]; then
+  echo "INVALID: Nav2 did not become active" > "$OUT.goals.log"
+  kill -INT -- -$LPID 2>/dev/null; sleep 12; kill -KILL -- -$LPID 2>/dev/null
+  pkill -f "gz sim" 2>/dev/null
+  echo "done $OUT: INVALID (Nav2 bringup failed, see $LOG)"
+  exit 1
+fi
 sleep 10
 # Record the SLAM parameters actually in use (proves which override loaded).
 for name in distance_variance_penalty angle_variance_penalty minimum_distance_penalty minimum_angle_penalty; do
   echo "$name $(ros2 param get /slam_toolbox $name 2>&1 | awk '{print $NF}')"
 done > "$OUT.params.log"
 ros2 bag record -s mcap -o "$OUT" /tf /tf_static /ground_truth/odom /odometry/filtered \
-  /scan_filtered /cmd_vel > "$OUT.bag.log" 2>&1 &
+  /scan_filtered /cmd_vel /terrain/risk_grid /terrain/elevation_grid /local_costmap/costmap > "$OUT.bag.log" 2>&1 &
 BPID=$!
 sleep 3
 : > "$OUT.goals.log"

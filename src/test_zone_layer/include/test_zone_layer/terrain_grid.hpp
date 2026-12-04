@@ -58,6 +58,10 @@ public:
     // risk 1.0 (lethal) regardless of the weighted score. Values <= 0 disable.
     double lethal_slope_degrees{0.0};
     double lethal_step_height{0.0};
+    // The step limit applies only to cells whose neighbourhood holds at least
+    // this many depth samples (0 = always). Sparse far cells give noisy
+    // residuals; gating the slope limit too removed real hazards (5 Dec).
+    std::size_t lethal_step_min_samples{0};
   };
 
   explicit TerrainGridModel(const Config & config);
