@@ -5,14 +5,16 @@ residual_range/samples fields, /tf and /ground_truth/odom). Every SNAPSHOT
 seconds the published cells are moved from the grid frame (odom) to the
 world using the robot's odom pose and its ground-truth pose at that time.
 A cell is truly hazardous when the heightmap slope (0.1 m central
-difference, the mapper's 3x3 scale) exceeds 11 deg or it lies within
-ROCK_RADIUS of a rock centre.
+difference, the mapper's 3x3 scale) exceeds 11 deg or it lies on a rock
+(within ROCK_MARGIN of the rock's footprint, from its pose and mesh scale).
 Reports: false share of lethal cells, recall of true hazards, height error,
 and the false lethal cells split by rule (slope / residual step), range from
 the robot, and sample count.
 Usage: python3 tools/lethal_accuracy.py BAG_DIR [BAG_DIR ...]
 """
+import json
 import math
+import os
 import re
 import sys
 from pathlib import Path
@@ -26,16 +28,43 @@ from scipy import ndimage
 from sensor_msgs_py import point_cloud2
 
 SNAPSHOT = 3.0
-ROCK_RADIUS = 0.45
+ROCK_MARGIN = 0.05
+# The rock mesh spans at most 1.11 x its scale horizontally.
+ROCK_MESH_HALF_WIDTH = 1.11
 LETHAL_SLOPE = 11.0
 LETHAL_STEP = 0.02
-MODELS = Path(__file__).resolve().parents[1] / "src" / "costmap_research_bringup" / "models"
-HEIGHT = np.asarray(Image.open(
-    MODELS / "mars_terrain" / "materials" / "textures" / "mars_heightmap.png").convert("L"),
-    dtype=float) / 255.0 * 0.8226
-N = HEIGHT.shape[0]
-ROCKS = np.array(sorted({tuple(map(float, m.split()[:2])) for m in re.findall(
-    r"<pose>([^<]*)</pose>", (MODELS / "mars_rocks" / "model.sdf").read_text())}))
+PACKAGED_MODELS = (Path(__file__).resolve().parents[1] / "src" / "costmap_research_bringup"
+                   / "models")
+
+
+def set_world(world_dir=None):
+    """Load ground truth: the packaged world, or a generated world directory
+    (tools/generate_mars_terrain.py --output-dir). Sets MODELS, HEIGHT, N and
+    ROCKS (x, y, footprint radius from the collision pose and mesh scale)."""
+    global MODELS, HEIGHT, N, ROCKS
+    MODELS = Path(world_dir).expanduser() / "models" if world_dir else PACKAGED_MODELS
+    span = json.loads((MODELS / "mars_terrain" / "terrain_metadata.json").read_text())[
+        "sdf_height_span_metres"]
+    HEIGHT = np.asarray(Image.open(
+        MODELS / "mars_terrain" / "materials" / "textures" / "mars_heightmap.png").convert("L"),
+        dtype=float) / 255.0 * span
+    N = HEIGHT.shape[0]
+    ROCKS = np.array(sorted({
+        (*map(float, pose.split()[:2]), ROCK_MESH_HALF_WIDTH * max(map(float, scale.split()[:2])))
+        for pose, scale in re.findall(
+            r"<collision[^>]*>\s*<pose>([^<]*)</pose>.*?<scale>([^<]*)</scale>",
+            (MODELS / "mars_rocks" / "model.sdf").read_text(), re.S)}))
+
+
+# Default: COSTMAP_WORLD_DIR if set, else the packaged world.
+set_world(os.environ.get("COSTMAP_WORLD_DIR"))
+
+
+def rock_clearance(x, y):
+    """Distance from each point to the nearest rock footprint edge (m)."""
+    x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+    d = np.hypot(x[..., None] - ROCKS[:, 0], y[..., None] - ROCKS[:, 1]) - ROCKS[:, 2]
+    return d.min(axis=-1)
 
 
 def true_z(x, y):
@@ -96,9 +125,7 @@ def evaluate(bag):
     a = np.vstack(rows)
     wx, wy, wz, slope, risk, resid, samples, rng = a.T
     tz = true_z(wx, wy)
-    hazard = (true_slope(wx, wy) > LETHAL_SLOPE) | (
-        np.min(np.hypot(wx[:, None] - ROCKS[:, 0], wy[:, None] - ROCKS[:, 1]), axis=1)
-        < ROCK_RADIUS)
+    hazard = (true_slope(wx, wy) > LETHAL_SLOPE) | (rock_clearance(wx, wy) < ROCK_MARGIN)
     lethal = risk >= 0.9
     false = lethal & ~hazard
     # "Clearly wrong": true slope <= 9 deg and >= 0.3 m from any true hazard
@@ -106,8 +133,8 @@ def evaluate(bag):
     grid = np.arange(-9.0, 9.0, 0.05)
     gx, gy = np.meshgrid(grid, grid)
     hazard_map = true_slope(gx, gy) > LETHAL_SLOPE
-    for rx, ry in ROCKS:
-        hazard_map |= np.hypot(gx - rx, gy - ry) < ROCK_RADIUS
+    for rx, ry, radius in ROCKS:
+        hazard_map |= np.hypot(gx - rx, gy - ry) < radius + ROCK_MARGIN
     distance = ndimage.distance_transform_edt(~hazard_map) * 0.05
     ix = np.clip(((wx + 9.0) / 0.05).astype(int), 0, len(grid) - 1)
     iy = np.clip(((wy + 9.0) / 0.05).astype(int), 0, len(grid) - 1)

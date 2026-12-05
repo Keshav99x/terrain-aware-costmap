@@ -5,6 +5,7 @@
 #include "gtest/gtest.h"
 #include "nav2_costmap_2d/cost_values.hpp"
 #include "nav2_costmap_2d/costmap_2d.hpp"
+#include "nav_msgs/msg/occupancy_grid.hpp"
 #include "pluginlib/class_loader.hpp"
 #include "test_zone_layer/terrain_grid.hpp"
 #include "test_zone_layer/terrain_risk_layer.hpp"
@@ -133,6 +134,46 @@ TEST(TerrainRiskLayer, UnknownCellCostIsOptional)
   EXPECT_EQ(cost, 252);  // never lethal
   ASSERT_TRUE(TerrainRiskLayer::gridCellCost(50, 0.90, 120, cost));
   EXPECT_EQ(cost, 126);  // known cells unchanged
+}
+
+TEST(TerrainRiskLayer, FinerCostmapIsFullyCoveredByRiskGrid)
+{
+  // 0.10 m risk grid (2 x 2 cells, risk 0.5) into a 0.05 m costmap: every
+  // costmap cell under the grid gets the cost, not just the cell centres.
+  nav_msgs::msg::OccupancyGrid grid;
+  grid.info.resolution = 0.1F;
+  grid.info.width = 2;
+  grid.info.height = 2;
+  grid.data = {50, 50, 50, 50};
+  nav2_costmap_2d::Costmap2D costmap(8, 8, 0.05, 0.0, 0.0, nav2_costmap_2d::FREE_SPACE);
+  TerrainRiskLayer::writeGridToCostmap(grid, 0.0, 0.0, 1.0, 0.0, 0.9, -1, costmap, 0, 0, 8, 8);
+  for (unsigned int j = 0; j < 8; ++j) {
+    for (unsigned int i = 0; i < 8; ++i) {
+      EXPECT_EQ(costmap.getCost(i, j), (i < 4 && j < 4) ? 126 : 0) << i << "," << j;
+    }
+  }
+}
+
+TEST(TerrainRiskLayer, RiskGridIsRotatedIntoCostmapFrame)
+{
+  // One lethal cell at grid (0.15, 0.05); grid frame rotated +90 deg and
+  // shifted by (1.0, 1.0): it lands at costmap (0.95, 1.15).
+  nav_msgs::msg::OccupancyGrid grid;
+  grid.info.resolution = 0.1F;
+  grid.info.width = 2;
+  grid.info.height = 1;
+  grid.data = {0, 100};
+  nav2_costmap_2d::Costmap2D costmap(40, 40, 0.05, 0.0, 0.0, nav2_costmap_2d::FREE_SPACE);
+  TerrainRiskLayer::writeGridToCostmap(
+    grid, 1.0, 1.0, 0.0, 1.0, 0.9, -1, costmap, 0, 0, 40, 40);
+  unsigned int mx;
+  unsigned int my;
+  ASSERT_TRUE(costmap.worldToMap(0.95, 1.15, mx, my));
+  EXPECT_EQ(costmap.getCost(mx, my), nav2_costmap_2d::LETHAL_OBSTACLE);
+  ASSERT_TRUE(costmap.worldToMap(0.95, 1.05, mx, my));
+  EXPECT_EQ(costmap.getCost(mx, my), 0);  // the risk-0 cell
+  ASSERT_TRUE(costmap.worldToMap(1.15, 1.15, mx, my));
+  EXPECT_EQ(costmap.getCost(mx, my), 0);  // outside the grid
 }
 
 TEST(TerrainRiskLayer, CanBeCreatedThroughPluginlib)

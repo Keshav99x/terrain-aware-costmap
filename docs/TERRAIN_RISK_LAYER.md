@@ -188,6 +188,29 @@ hazards. Result: clearly wrong lethal cells about 5 % of safe ground, hazard
 recall about 90 %, far fewer controller failures. Details and the memory /
 unknown-cost retests: `results/false_lethal_phase0.md`.
 
+## Costmap coverage fix and Phase 0 completion (5 December 2026)
+
+- **Full costmap coverage.** The risk grid has 0.10 m cells and the Nav2
+  costmaps 0.05 m cells. The layer used to write one costmap cell per grid
+  cell (its centre), so three of every four costmap cells under the terrain
+  window were never set (free in the local costmap, unknown in the global
+  one); lethal areas only looked solid because of inflation. The layer now
+  samples per costmap cell (`TerrainRiskLayer::writeGridToCostmap`): each
+  costmap cell in the update bounds is transformed into the grid frame and
+  takes the covering grid cell's cost. Unit tests cover full coverage and a
+  rotated grid frame.
+- **Reversing onto unseen ground.** The depth camera faces forward; most
+  never-observed ground the robot drove on came from reversing.
+  `max_reverse_speed:=0.05` (MPPI `vx_min`) and `backup_dist:=0.10` (the
+  BackUp recovery, in a generated copy of the stock behaviour tree) are the
+  new defaults.
+- **Startup reliability.** `bringup_watchdog.py` activates SLAM Toolbox if a
+  lost lifecycle reply left it inactive.
+- **Terrain seeds.** `tools/generate_mars_terrain.py --seed N --output-dir
+  DIR` and launch argument `world_dir`; Golombek rock fields.
+
+Details and measurements: `results/phase0_completion.md`.
+
 Note: the Gazebo world is the generator's terrain mirrored in y. A feature
 the generator places at (x, y) appears in the world at (x, -y); for example
 the large crater is at world (-4.2, 2.8).

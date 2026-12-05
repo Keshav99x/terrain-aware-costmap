@@ -128,7 +128,37 @@ def _configure_simulation(context):
         encoding="utf-8",
     ) as slam_file:
         slam_params = yaml.safe_load(slam_file)
-    slam_params["slam_toolbox"]["ros__parameters"]["scan_topic"] = scan_topic
+    # Phase 4 SLAM input chain: scan_topic -> [scan_degrader] -> [adaptive
+    # scan gate] -> SLAM Toolbox. slam_scan_mode "direct" (default) feeds SLAM
+    # the filtered scan as before.
+    slam_input_nodes = []
+    slam_scan_topic = scan_topic
+    episodes = LaunchConfiguration("scan_degradation").perform(context)
+    if episodes:
+        slam_input_nodes.append(Node(
+            package="costmap_research_bringup", executable="scan_degrader.py",
+            name="scan_degrader", output="screen",
+            parameters=[{
+                "use_sim_time": True, "input_topic": slam_scan_topic,
+                "output_topic": "/scan_degraded", "episodes": episodes,
+                "noise_std": _float_argument(context, "degrade_noise"),
+                "dropout": _float_argument(context, "degrade_dropout"),
+                "max_range": _float_argument(context, "degrade_max_range"),
+            }],
+        ))
+        slam_scan_topic = "/scan_degraded"
+    slam_scan_mode = LaunchConfiguration("slam_scan_mode").perform(context)
+    if slam_scan_mode != "direct":
+        slam_input_nodes.append(Node(
+            package="costmap_research_bringup", executable="adaptive_scan_gate.py",
+            name="adaptive_scan_gate", output="screen",
+            parameters=[{
+                "use_sim_time": True, "input_topic": slam_scan_topic,
+                "output_topic": "/scan_slam", "mode": slam_scan_mode,
+            }],
+        ))
+        slam_scan_topic = "/scan_slam"
+    slam_params["slam_toolbox"]["ros__parameters"]["scan_topic"] = slam_scan_topic
     # SLAM Toolbox stamps map->odom at (last scan + transform_timeout). With
     # the 5 Hz lidar the stock 0.2 s covers exactly one scan period, so any
     # scan latency leaves map->odom in the past and Nav2 aborts goals with
@@ -150,6 +180,27 @@ def _configure_simulation(context):
         )
     params["slam_toolbox"] = slam_params["slam_toolbox"]
 
+    # Reversing drives the forward-facing depth camera's blind side onto
+    # ground it never saw (79 % of never-seen driven cells, 5 Dec). Limit
+    # MPPI reverse speed and the backup recovery distance.
+    params["controller_server"]["ros__parameters"]["FollowPath"]["vx_min"] = -abs(
+        _float_argument(context, "max_reverse_speed"))
+    stock_bt = os.path.join(
+        get_package_share_directory("nav2_bt_navigator"), "behavior_trees",
+        "navigate_to_pose_w_replanning_and_recovery.xml")
+    with open(stock_bt, "r", encoding="utf-8") as bt_file:
+        bt_text = bt_file.read()
+    backup_dist = _float_argument(context, "backup_dist")
+    if 'backup_dist="0.30"' not in bt_text:
+        raise RuntimeError("Stock behaviour tree changed: backup_dist not found")
+    bt_text = bt_text.replace('backup_dist="0.30"', f'backup_dist="{backup_dist:.2f}"')
+    temp_bt = tempfile.NamedTemporaryFile(
+        mode="w", prefix="terrain_nav_to_pose_", suffix=".xml", delete=False,
+        encoding="utf-8")
+    with temp_bt:
+        temp_bt.write(bt_text)
+    params["bt_navigator"]["ros__parameters"]["default_nav_to_pose_bt_xml"] = temp_bt.name
+
     temp_params = tempfile.NamedTemporaryFile(
         mode="w",
         prefix="terrain_risk_nav2_params_",
@@ -165,8 +216,18 @@ def _configure_simulation(context):
         "1",
         "yes",
     )
-    world_path = os.path.join(project_share, "worlds", "test_zone_world.sdf")
-    model_path = os.path.join(project_share, "models")
+    # world_dir: a world written by tools/generate_mars_terrain.py
+    # --output-dir (world.sdf + models/); empty = the packaged default world.
+    world_dir = LaunchConfiguration("world_dir").perform(context)
+    if world_dir:
+        world_dir = os.path.abspath(os.path.expanduser(world_dir))
+        world_path = os.path.join(world_dir, "world.sdf")
+        model_path = os.path.join(world_dir, "models")
+        if not os.path.isfile(world_path):
+            raise RuntimeError(f"world_dir has no world.sdf: {world_dir}")
+    else:
+        world_path = os.path.join(project_share, "worlds", "test_zone_world.sdf")
+        model_path = os.path.join(project_share, "models")
     with open(
         os.path.join(model_path, "mars_terrain", "terrain_metadata.json"), "r", encoding="utf-8"
     ) as metadata_file:
@@ -263,7 +324,7 @@ def _configure_simulation(context):
     odometry_source = LaunchConfiguration("odometry_source").perform(context)
     if odometry_source not in ("imu_ekf", "wheel"):
         raise ValueError("odometry_source must be 'imu_ekf' or 'wheel'")
-    generated_files = [temp_params.name]
+    generated_files = [temp_params.name, temp_bt.name]
     with open(
         os.path.join(tb3_sim_share, "urdf", "gz_waffle.sdf.xacro"), "r", encoding="utf-8"
     ) as robot_file:
@@ -361,6 +422,19 @@ def _configure_simulation(context):
             )
         )
 
+    # Recovers bringups where a lost lifecycle reply leaves SLAM inactive or
+    # Nav2 unstarted (2 of 7 headless runs on 5 Dec).
+    watchdog = []
+    if LaunchConfiguration("slam").perform(context).lower() in ("true", "1", "yes"):
+        watchdog.append(
+            Node(
+                package="costmap_research_bringup",
+                executable="bringup_watchdog.py",
+                name="bringup_watchdog",
+                output="screen",
+            )
+        )
+
     robot_override = tempfile.NamedTemporaryFile(
         mode="w", prefix="tb3_waffle_", suffix=".sdf.xacro", delete=False, encoding="utf-8"
     )
@@ -405,6 +479,8 @@ def _configure_simulation(context):
         terrain_mapper,
         *odometry_nodes,
         nav2_simulation,
+        *watchdog,
+        *slam_input_nodes,
         cleanup,
     ]
 
@@ -441,6 +517,18 @@ def generate_launch_description():
         DeclareLaunchArgument("slam_transform_timeout", default_value="0.5"),
         DeclareLaunchArgument("slam_params_file", default_value="default"),
         DeclareLaunchArgument("unknown_cost_local", default_value="-1"),
+        # 5 Dec: reverse 0.05 m/s and backup 0.10 m cut never-seen driven
+        # cells 27-33 % -> 9 % and gave 8/8 goals (stock 0.35 / 0.30: 7/8).
+        DeclareLaunchArgument("max_reverse_speed", default_value="0.05"),
+        DeclareLaunchArgument("world_dir", default_value=""),
+        # Phase 4: degradation episodes "start:end,..." (s since first scan).
+        DeclareLaunchArgument("scan_degradation", default_value=""),
+        DeclareLaunchArgument("degrade_noise", default_value="0.05"),
+        DeclareLaunchArgument("degrade_dropout", default_value="0.3"),
+        DeclareLaunchArgument("degrade_max_range", default_value="0.0"),
+        # direct | adaptive | open | closed (see adaptive_scan_gate.py).
+        DeclareLaunchArgument("slam_scan_mode", default_value="direct"),
+        DeclareLaunchArgument("backup_dist", default_value="0.10"),
         DeclareLaunchArgument("unknown_cost_global", default_value="-1"),
         DeclareLaunchArgument("depth_points_topic", default_value="/terrain/depth/points"),
         DeclareLaunchArgument("sensor_frame_override", default_value="camera_link"),

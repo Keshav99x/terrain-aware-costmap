@@ -1,5 +1,6 @@
 """Launch the TurtleBot 3 simulation with the custom circular test-zone layer."""
 
+import json
 import os
 import tempfile
 
@@ -12,6 +13,7 @@ from launch.actions import (
     IncludeLaunchDescription,
     OpaqueFunction,
     RegisterEventHandler,
+    SetEnvironmentVariable,
 )
 from launch.event_handlers import OnShutdown
 from launch.launch_description_sources import PythonLaunchDescriptionSource
@@ -66,6 +68,18 @@ def _configure_simulation(context):
         "yes",
     )
     world_path = os.path.join(project_share, "worlds", "test_zone_world.sdf")
+    # The world includes model://mars_terrain and model://mars_rocks, and the
+    # rover must spawn on the terrain surface (same as the main launch).
+    model_path = os.path.join(project_share, "models")
+    with open(
+        os.path.join(model_path, "mars_terrain", "terrain_metadata.json"), "r", encoding="utf-8"
+    ) as metadata_file:
+        spawn_z = json.load(metadata_file)["spawn_z_metres"]
+    gazebo_resource_path = SetEnvironmentVariable(
+        "GZ_SIM_RESOURCE_PATH",
+        os.pathsep.join(
+            path for path in (model_path, os.environ.get("GZ_SIM_RESOURCE_PATH", "")) if path),
+    )
 
     gazebo_command = ["gz", "sim", "-r"]
     if headless:
@@ -87,6 +101,7 @@ def _configure_simulation(context):
             "use_sim_time": "true",
             "autostart": "true",
             "gz_version": "8",
+            "z_pose": f"{spawn_z:.4f}",
         }.items(),
     )
 
@@ -100,7 +115,7 @@ def _configure_simulation(context):
             ]
         )
     )
-    return [gazebo, nav2_simulation, cleanup]
+    return [gazebo_resource_path, gazebo, nav2_simulation, cleanup]
 
 
 def generate_launch_description():

@@ -1,5 +1,10 @@
 # Phase 0: false lethal terrain cells, memory length and unknown-cell cost (5 Dec 2026)
 
+Note (later on 5 Dec): rocks were scored as 0.45 m discs here; with the
+per-rock footprint model (`results/phase0_completion.md`, section 5) the
+baseline is 8.5-8.7 % and the fix 4.5 % clearly wrong; conclusions stand.
+These runs predate the costmap coverage fix (same file, section 4).
+
 Route 1 (four Nav2 goals), headless, default stack. Each run records
 `/terrain/elevation_grid` (now with `residual_range` and `samples` fields).
 Scored with `tools/lethal_accuracy.py` (cells vs heightmap slope > 11 deg or

@@ -13,6 +13,10 @@ install(DIRECTORY
 
 install(PROGRAMS
   scripts/terrain_scan_filter.py
+  scripts/bringup_watchdog.py
+  scripts/scan_degrader.py
+  scripts/adaptive_scan_gate.py
+  scripts/scan_localizability.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

@@ -58,6 +58,18 @@ public:
   static bool gridCellCost(
     int occupancy, double lethal_threshold, int unknown_cost, unsigned char & cost);
 
+  // Write a risk grid into a costmap. Every costmap cell in [min_i, max_i) x
+  // [min_j, max_j) whose centre falls inside a grid cell takes that cell's
+  // cost (never lowering an existing cost). The grid frame maps to the
+  // costmap frame by a planar rotation (cos, sin) and translation (tx, ty).
+  // Sampling per costmap cell keeps finer costmaps fully covered.
+  static void writeGridToCostmap(
+    const nav_msgs::msg::OccupancyGrid & grid,
+    double tx, double ty, double cos_yaw, double sin_yaw,
+    double lethal_threshold, int unknown_cost,
+    nav2_costmap_2d::Costmap2D & master_grid,
+    int min_i, int min_j, int max_i, int max_j);
+
 protected:
   void onInitialize() override;
 

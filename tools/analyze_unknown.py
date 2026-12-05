@@ -7,10 +7,12 @@ For bags from tools/run_slam_trial.bash (needs /terrain/risk_grid, /tf and
           (the robot's position in the grid frame comes from TF).
   slope   steepest true terrain driven (heightmap, robot-sized 0.2 m
           baseline) and share of distance on true slope > 11 deg.
-  rock    closest approach of the robot centre to a rock centre (m).
+  rock    smallest robot-centre distance to a rock footprint edge (m).
 Usage: python3 tools/analyze_unknown.py BAG_DIR [BAG_DIR ...]
 """
+import json
 import math
+import os
 import re
 import sys
 from pathlib import Path
@@ -21,14 +23,21 @@ from PIL import Image
 from rclpy.serialization import deserialize_message
 from rosidl_runtime_py.utilities import get_message
 
+from lethal_accuracy import rock_clearance
+
 LOOKAHEAD = 1.0
-MODELS = Path(__file__).resolve().parents[1] / "src" / "costmap_research_bringup" / "models"
+# Ground truth comes from the packaged world, or from a generated world when
+# COSTMAP_WORLD_DIR points at a tools/generate_mars_terrain.py --output-dir.
+MODELS = (Path(os.environ["COSTMAP_WORLD_DIR"]).expanduser() / "models"
+          if os.environ.get("COSTMAP_WORLD_DIR") else
+          Path(__file__).resolve().parents[1] / "src" / "costmap_research_bringup" / "models")
+SPAN = json.loads((MODELS / "mars_terrain" / "terrain_metadata.json").read_text())[
+    "sdf_height_span_metres"]
 HEIGHT = np.asarray(Image.open(
     MODELS / "mars_terrain" / "materials" / "textures" / "mars_heightmap.png").convert("L"),
-    dtype=float) / 255.0 * 0.8226
+    dtype=float) / 255.0 * SPAN
 N = HEIGHT.shape[0]
-ROCKS = np.array(sorted({tuple(map(float, m.split()[:2])) for m in re.findall(
-    r"<pose>([^<]*)</pose>", (MODELS / "mars_rocks" / "model.sdf").read_text())}))
+
 
 
 def true_z(x, y):
@@ -88,7 +97,7 @@ def evaluate(bag):
             known += step[k - 1]
     slope = true_slope(gt[:, 1], gt[:, 2])
     steep = step[slope[1:] > 11.0].sum()
-    rock = np.min(np.hypot(gt[:, 1, None] - ROCKS[:, 0], gt[:, 2, None] - ROCKS[:, 1]))
+    rock = rock_clearance(gt[:, 1], gt[:, 2]).min()
     path = step.sum()
     return {"path_m": float(path), "blind_frac": blind / max(blind + known, 1e-9),
             "max_true_slope": float(slope.max()), "steep_frac": float(steep / max(path, 1e-9)),

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -357,34 +358,81 @@ void TerrainRiskLayer::updateGridCosts(
   nav2_costmap_2d::Costmap2D & master_grid,
   int min_i, int min_j, int max_i, int max_j) const
 {
-  for (std::uint32_t row = 0; row < grid.info.height; ++row) {
-    for (std::uint32_t column = 0; column < grid.info.width; ++column) {
-      const auto grid_index = static_cast<std::size_t>(row) * grid.info.width + column;
-      unsigned char terrain_cost;
-      if (!gridCellCost(grid.data[grid_index], lethal_threshold_, unknown_cost_, terrain_cost)) {
-        continue;
-      }
+  writeGridToCostmap(
+    grid, grid_to_global_x_, grid_to_global_y_, grid_to_global_cos_, grid_to_global_sin_,
+    lethal_threshold_, unknown_cost_, master_grid, min_i, min_j, max_i, max_j);
+}
+
+void TerrainRiskLayer::writeGridToCostmap(
+  const nav_msgs::msg::OccupancyGrid & grid,
+  double tx, double ty, double cos_yaw, double sin_yaw,
+  double lethal_threshold, int unknown_cost,
+  nav2_costmap_2d::Costmap2D & master_grid,
+  int min_i, int min_j, int max_i, int max_j)
+{
+  const double resolution = grid.info.resolution;
+  const double origin_x = grid.info.origin.position.x;
+  const double origin_y = grid.info.origin.position.y;
+  const double width = static_cast<double>(grid.info.width) * resolution;
+  const double height = static_cast<double>(grid.info.height) * resolution;
+
+  // Restrict the loop to the costmap cells covered by the grid's footprint.
+  double low_x = std::numeric_limits<double>::infinity();
+  double low_y = low_x;
+  double high_x = -low_x;
+  double high_y = -low_x;
+  for (const auto & [corner_x, corner_y] : {
+      std::pair<double, double>{origin_x, origin_y}, {origin_x + width, origin_y},
+      {origin_x, origin_y + height}, {origin_x + width, origin_y + height}})
+  {
+    const double x = tx + (cos_yaw * corner_x) - (sin_yaw * corner_y);
+    const double y = ty + (sin_yaw * corner_x) + (cos_yaw * corner_y);
+    low_x = std::min(low_x, x);
+    low_y = std::min(low_y, y);
+    high_x = std::max(high_x, x);
+    high_y = std::max(high_y, y);
+  }
+  int cell_low_x;
+  int cell_low_y;
+  int cell_high_x;
+  int cell_high_y;
+  master_grid.worldToMapNoBounds(low_x, low_y, cell_low_x, cell_low_y);
+  master_grid.worldToMapNoBounds(high_x, high_y, cell_high_x, cell_high_y);
+  const int begin_i = std::max({0, min_i, cell_low_x});
+  const int begin_j = std::max({0, min_j, cell_low_y});
+  const int end_i = std::min({static_cast<int>(master_grid.getSizeInCellsX()), max_i,
+      cell_high_x + 1});
+  const int end_j = std::min({static_cast<int>(master_grid.getSizeInCellsY()), max_j,
+      cell_high_y + 1});
+
+  for (int j = begin_j; j < end_j; ++j) {
+    for (int i = begin_i; i < end_i; ++i) {
       double world_x;
       double world_y;
-      gridToGlobal(
-        grid.info.origin.position.x + (static_cast<double>(column) + 0.5) * grid.info.resolution,
-        grid.info.origin.position.y + (static_cast<double>(row) + 0.5) * grid.info.resolution,
-        world_x, world_y);
-      unsigned int map_x;
-      unsigned int map_y;
-      if (!master_grid.worldToMap(world_x, world_y, map_x, map_y)) {
+      master_grid.mapToWorld(
+        static_cast<unsigned int>(i), static_cast<unsigned int>(j), world_x, world_y);
+      // Inverse planar transform: costmap frame -> grid frame.
+      const double dx = world_x - tx;
+      const double dy = world_y - ty;
+      const double grid_x = (cos_yaw * dx) + (sin_yaw * dy) - origin_x;
+      const double grid_y = (-sin_yaw * dx) + (cos_yaw * dy) - origin_y;
+      if (grid_x < 0.0 || grid_y < 0.0 || grid_x >= width || grid_y >= height) {
         continue;
       }
-      if (map_x < static_cast<unsigned int>(std::max(0, min_i)) ||
-        map_y < static_cast<unsigned int>(std::max(0, min_j)) ||
-        map_x >= static_cast<unsigned int>(std::max(0, max_i)) ||
-        map_y >= static_cast<unsigned int>(std::max(0, max_j)))
+      const auto column = std::min(
+        static_cast<std::uint32_t>(grid_x / resolution), grid.info.width - 1U);
+      const auto row = std::min(
+        static_cast<std::uint32_t>(grid_y / resolution), grid.info.height - 1U);
+      unsigned char terrain_cost;
+      if (!gridCellCost(
+          grid.data[static_cast<std::size_t>(row) * grid.info.width + column],
+          lethal_threshold, unknown_cost, terrain_cost))
       {
         continue;
       }
-      const auto old_cost = master_grid.getCost(map_x, map_y);
+      const auto old_cost = master_grid.getCost(i, j);
       if (old_cost == nav2_costmap_2d::NO_INFORMATION || old_cost < terrain_cost) {
-        master_grid.setCost(map_x, map_y, terrain_cost);
+        master_grid.setCost(i, j, terrain_cost);
       }
     }
   }
